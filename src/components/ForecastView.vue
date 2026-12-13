@@ -14,7 +14,6 @@ const {
   loading,
   errorText,
   tiers,
-  useFiveDigitCode,
   unitPrice,
   odds,
   nextDetails,
@@ -44,8 +43,8 @@ const theoryExpected = computed(() => {
   return Number((ret - cost.value).toFixed(2))
 })
 
-function fmtCode(line: { code4: string; code5: string; mult?: number }) {
-  const base = useFiveDigitCode.value ? line.code5 : line.code4
+function fmtCode(line: { tier: number; code4: string; code5: string; mult?: number }) {
+  const base = line.tier === 5 ? line.code5 : line.code4
   return `${base} x${line.mult || 1}`
 }
 

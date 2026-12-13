@@ -421,14 +421,13 @@ export function buildMixedPrediction(
     details[pos].ranked.slice(0, n).map((x) => x.digit),
   )
 
-  // 若启用了五字定，所有定位档位覆盖 5 位（万千百十个）；否则聚焦前四位（万千百十）
-  const posScope = settings.tiers[5].enabled && settings.tiers[5].count > 0 ? 5 : 4
-
   const byTier: Record<Tier, PositionedBetLine[]> = { 2: [], 3: [], 4: [], 5: [] }
   for (const t of ALL_TIERS) {
     const cfg = settings.tiers[t]
     if (cfg.enabled && cfg.count > 0) {
-      byTier[t] = sampleTierLines(t, cfg.count, cfg.mult, posScope, corePicks, details, settings, targetPeriod)
+      // 二字定 / 三字定 / 四字定严格只在前四位（万千百十）内选位，只有五字定才用全部 5 位
+      const tierScope = t === 5 ? 5 : 4
+      byTier[t] = sampleTierLines(t, cfg.count, cfg.mult, tierScope, corePicks, details, settings, targetPeriod)
     }
   }
 
@@ -463,14 +462,15 @@ export function buildRandomMixedLines(
   actualCounts: Record<Tier, number>,
   period: string,
 ): PositionedBetLine[] {
-  const posScope = settings.tiers[5].enabled && settings.tiers[5].count > 0 ? 5 : 4
   const rng = mulberry32(hashStr(`randmix|${period}|${settings.seed}`))
   const all: PositionedBetLine[] = []
 
   for (const tier of ALL_TIERS) {
     const need = actualCounts[tier]
     if (need <= 0) continue
-    const templates = positionTemplates(posScope, tier)
+    // 二字定 / 三字定 / 四字定严格只在前四位（万千百十）内随机，只有五字定才用全部 5 位
+    const tierScope = tier === 5 ? 5 : 4
+    const templates = positionTemplates(tierScope, tier)
     const seen = new Set<string>()
     let guard = 0
     while (seen.size < need && guard < need * 20) {

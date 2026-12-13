@@ -12,7 +12,6 @@ const {
   errorText,
   evalWeeks,
   maxAvailableWeeks,
-  useFiveDigitCode,
   unitPrice,
   odds,
   bankroll,
@@ -52,13 +51,13 @@ const bankrollModel = computed({
   set: (v: number) => setBankroll(Number(v) || 2000),
 })
 
-function fmtCode(line: { code4: string; code5: string; mult?: number }) {
-  const base = useFiveDigitCode.value ? line.code5 : line.code4
+function fmtCode(line: { tier: number; code4: string; code5: string; mult?: number }) {
+  const base = line.tier === 5 ? line.code5 : line.code4
   return `${base} x${line.mult || 1}`
 }
 
 function fmtCodeStr(code5: string) {
-  return useFiveDigitCode.value ? code5 : code5.slice(0, 4)
+  return code5.endsWith('X') ? code5.slice(0, 4) : code5
 }
 
 function onOddsChange(t: Tier, event: Event) {

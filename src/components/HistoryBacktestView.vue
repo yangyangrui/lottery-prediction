@@ -4,10 +4,10 @@ import { computed, ref } from 'vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 
-const { loading, errorText, evalWeeks, maxAvailableWeeks, useFiveDigitCode, backtestRows, setEvalWeeks, refresh } = useLotteryData()
+const { loading, errorText, evalWeeks, maxAvailableWeeks, backtestRows, setEvalWeeks, refresh } = useLotteryData()
 
-function fmtCode(line: { code4: string; code5: string; mult?: number }) {
-  const base = useFiveDigitCode.value ? line.code5 : line.code4
+function fmtCode(line: { tier: number; code4: string; code5: string; mult?: number }) {
+  const base = line.tier === 5 ? line.code5 : line.code4
   return `${base} x${line.mult || 1}`
 }
 
