@@ -1,6 +1,6 @@
 {
-  "name": "排列五",
-  "short_name": "排列五",
+  "name": "排列五前四位预测",
+  "short_name": "排列五前四位",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

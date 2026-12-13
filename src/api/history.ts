@@ -106,6 +106,30 @@ export async function fetchPlwHistory(pageIndex: number, pageSize: number): Prom
   }
 }
 
+/**
+ * 拉取最近 targetCount 期排列五开奖（按页合并去重，返回新的在前）。
+ */
+export async function fetchRecentPlwHistory(targetCount = 240): Promise<PlwRecord[]> {
+  const pageSize = FORECAST_PAGE_SIZE
+  const pagesNeeded = Math.max(1, Math.ceil(targetCount / pageSize))
+  const seen = new Set<string>()
+  const merged: PlwRecord[] = []
+
+  for (let page = 1; page <= pagesNeeded; page += 1) {
+    const res = await fetchPlwHistory(page, pageSize)
+    for (const item of res.records) {
+      const key = item.period || `${item.day}-${item.digits.join('')}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      merged.push(item)
+      if (merged.length >= targetCount) return merged
+    }
+    if (page >= res.totalPage || res.records.length === 0) break
+  }
+
+  return merged
+}
+
 /** 把接口里的一条收成五个 0–9。缺任何一位就丢掉整条 */
 function toRecord(item: HistoryItem): PlwRecord | null {
   const digits: number[] = []

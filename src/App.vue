@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
+import AnalyticsView from '@/components/AnalyticsView.vue'
 import DrawPage from '@/components/DrawPage.vue'
-import ForecastPage from '@/components/ForecastPage.vue'
+import ForecastView from '@/components/ForecastView.vue'
+import HistoryBacktestView from '@/components/HistoryBacktestView.vue'
 
-type BoardTab = 'draw' | 'forecast'
+type BoardTab = 'forecast' | 'history' | 'analytics' | 'draw'
 
-const tab = ref<BoardTab>('draw')
-/** 预测第一次点开才挂上，避免一进页面就连算开奖和概率 */
-const forecastOpened = ref(false)
+const tab = ref<BoardTab>('forecast')
+const drawOpened = ref(false)
 
-/** 切到开奖或预测。预测点开后保留计算结果，再切走不会重头请求 */
+const TABS: Array<{ id: BoardTab; label: string }> = [
+  { id: 'forecast', label: '预测' },
+  { id: 'history', label: '往期预测' },
+  { id: 'analytics', label: '数据分析' },
+  { id: 'draw', label: '开奖' },
+]
+
 function openTab(next: BoardTab) {
-  if (next === 'forecast') forecastOpened.value = true
+  if (next === 'draw') drawOpened.value = true
   tab.value = next
 }
 </script>
@@ -20,18 +27,42 @@ function openTab(next: BoardTab) {
 <template>
   <div class="app">
     <header class="topbar">
-      <h1>排列五</h1>
-      <p>开奖与下一期</p>
+      <div class="brand">
+        <h1>排列五 · 前四位预测</h1>
+        <p>先推排列三前三位 · 再定第四位</p>
+      </div>
+
+      <nav class="desktop-nav" aria-label="主导航">
+        <button
+          v-for="item in TABS"
+          :key="item.id"
+          type="button"
+          class="nav-btn"
+          :class="{ 'is-on': tab === item.id }"
+          @click="openTab(item.id)"
+        >
+          {{ item.label }}
+        </button>
+      </nav>
     </header>
 
     <main class="stage">
-      <DrawPage v-show="tab === 'draw'" />
-      <ForecastPage v-if="forecastOpened" v-show="tab === 'forecast'" />
+      <ForecastView v-show="tab === 'forecast'" />
+      <HistoryBacktestView v-show="tab === 'history'" />
+      <AnalyticsView v-show="tab === 'analytics'" />
+      <DrawPage v-if="drawOpened" v-show="tab === 'draw'" />
     </main>
 
-    <nav class="tabbar">
-      <button type="button" :class="{ 'is-on': tab === 'draw' }" @click="openTab('draw')">开奖</button>
-      <button type="button" :class="{ 'is-on': tab === 'forecast' }" @click="openTab('forecast')">预测</button>
+    <nav class="tabbar" aria-label="底部导航">
+      <button
+        v-for="item in TABS"
+        :key="item.id"
+        type="button"
+        :class="{ 'is-on': tab === item.id }"
+        @click="openTab(item.id)"
+      >
+        {{ item.label }}
+      </button>
     </nav>
   </div>
 </template>
@@ -46,17 +77,25 @@ function openTab(next: BoardTab) {
 
 .topbar {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   flex-shrink: 0;
-  padding: calc(10px + env(safe-area-inset-top)) 14px 8px;
+  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--surface);
 }
 
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .topbar h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
 }
 
@@ -64,6 +103,31 @@ function openTab(next: BoardTab) {
   margin: 0;
   color: var(--text-muted);
   font-size: 12px;
+}
+
+.desktop-nav {
+  display: flex;
+  gap: 6px;
+}
+
+.nav-btn {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+}
+
+.nav-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.nav-btn.is-on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  font-weight: 600;
 }
 
 .stage {
@@ -76,8 +140,8 @@ function openTab(next: BoardTab) {
 }
 
 .tabbar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: none;
+  grid-template-columns: repeat(4, 1fr);
   flex-shrink: 0;
   border-top: 1px solid var(--border);
   background: var(--surface);
@@ -87,11 +151,20 @@ function openTab(next: BoardTab) {
 .tabbar button {
   min-height: 48px;
   color: var(--text-secondary);
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .tabbar button.is-on {
   color: var(--accent);
   font-weight: 600;
+}
+
+@media (max-width: 700px) {
+  .desktop-nav {
+    display: none;
+  }
+  .tabbar {
+    display: grid;
+  }
 }
 </style>

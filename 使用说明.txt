@@ -1,11 +1,32 @@
-排列五开奖和下期预测。页面自己向公开开奖接口取数，不需要原来的倍投服务。
+排列五 · 前四位两阶段预测工具
+================================
 
-同一 WiFi 下，在这个目录执行：
+功能说明：
+1. 第一阶段先预测排列三（万、千、百位），第二阶段在前三位条件关联基础上定第四位（十位），仅输出前四位。
+2. 同时输出「定位复式胆码（每位 3/4/5 码）」和「精选直选前四位 Top 10」。
+3. 支持往期预测查询与无未来函数滚动回测，以及可视化数据分析（冷热遗漏、和值/跨度/奇偶/大小、前三位→第四位关联热力图、走势折线）。
+4. 纯前端静态站点，直接请求公开开奖接口，无需自建后端。
 
+一、本地运行
+-----------
     npm install
     npm run dev
 
-电脑打开 http://127.0.0.1:5179
-手机打开终端里 Network 那一行的地址。
+电脑访问：http://127.0.0.1:5179
+同一 WiFi 手机可访问终端输出的 Network 地址。
 
-要一个随时能打开的链接，先执行 npm run build，再把 dist 文件夹放到任意静态网站上。手机浏览器可以把这个页面加到主屏幕。
+二、直接发布为网页链接（任选一种）
+----------------------------------
+方式 A：GitHub Pages（推荐，已内置自动发布流程）
+1. 将代码推送到 GitHub 仓库（main 分支）：
+       git add .
+       git commit -m "feat: 两阶段前四位预测与可视化"
+       git push origin main
+2. 打开 GitHub 仓库 -> Settings -> Pages -> Build and deployment -> Source 选择「GitHub Actions」。
+3. 等待约 1 分钟 Actions 构建完成，即可通过以下网址直接打开：
+       https://yangyangrui.github.io/lottery-prediction/
+
+方式 B：Cloudflare Pages / Vercel / Netlify（免费直连仓库或拖拽 dist）
+1. 执行打包：
+       npm run build
+2. 将生成的 dist 文件夹直接拖到 Cloudflare Pages / Netlify Drop，即可立刻获得 HTTPS 网址，手机浏览器也可「添加到主屏幕」像 App 一样使用。
