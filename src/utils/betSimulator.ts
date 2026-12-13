@@ -1,5 +1,5 @@
 import type { PlwRecord } from '@/api/history'
-import type { BacktestRow, PosMask, Tier } from '@/utils/fourDigitEngine'
+import { isLineHit, type BacktestRow, type PosMask, type Tier } from '@/utils/fourDigitEngine'
 
 export type OddsTable = Record<Tier, number>
 
@@ -30,6 +30,13 @@ export interface DaySim {
   randomPrize: number
   modelWeekCum: number
   randomWeekCum: number
+  /** 当期模型实际打的号码列表 */
+  modelCodes5: string[]
+  /** 当期随机对照打的号码列表 */
+  randomCodes5: string[]
+  /** 命中的号码（未中为 null） */
+  matchedModelCode5: string | null
+  matchedRandomCode5: string | null
 }
 
 export interface WeekSim {
@@ -158,6 +165,8 @@ export function runFlatWeeklySim(
       rHits.push(row.randomHit)
       periods.push(row.period)
       curve.push({ period: row.period, model: mCum, random: rCum })
+      const matchedModel = row.model.lines.find((l) => isLineHit(l, row.actual5))?.code5 ?? null
+      const matchedRand = row.randomLines.find((l) => isLineHit(l, row.actual5))?.code5 ?? null
       days.push({
         dayIndex: d + 1,
         period: row.period,
@@ -170,6 +179,10 @@ export function runFlatWeeklySim(
         randomPrize: rp,
         modelWeekCum: mWeek,
         randomWeekCum: rWeek,
+        modelCodes5: row.model.lines.map((l) => l.code5),
+        randomCodes5: row.randomLines.map((l) => l.code5),
+        matchedModelCode5: matchedModel,
+        matchedRandomCode5: matchedRand,
       })
     })
     weeks.push({

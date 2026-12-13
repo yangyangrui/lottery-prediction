@@ -16,6 +16,7 @@ const {
   unitPrice,
   odds,
   bankroll,
+  nextPrediction,
   simReport,
   setEvalWeeks,
   setUnitPrice,
@@ -33,6 +34,25 @@ const {
 
 const viewMode = ref<'weekly' | 'mine'>('weekly')
 const expandedWeek = ref<number | null>(null)
+const expandedDayPeriod = ref<string | null>(null)
+const showNextCodes = ref(false)
+const copyTip = ref('')
+
+function toggleDayCodes(period: string) {
+  expandedDayPeriod.value = expandedDayPeriod.value === period ? null : period
+}
+
+async function copyList(codes: string[], label: string) {
+  try {
+    await navigator.clipboard.writeText(codes.join(' '))
+    copyTip.value = `已复制${label}`
+    window.setTimeout(() => {
+      if (copyTip.value === `已复制${label}`) copyTip.value = ''
+    }, 2000)
+  } catch {
+    copyTip.value = '浏览器不支持自动复制'
+  }
+}
 
 const currentTier = computed<Tier>(() => tierOf(mask.value) as Tier)
 
@@ -201,6 +221,41 @@ function pct(r: number, sign = false) {
         <div v-if="loading && !simReport" class="loading-box">正在运行历史每期平投对比…</div>
 
         <template v-if="simReport">
+          <!-- 下期要打的号码（点击展开显示） -->
+          <section v-if="nextPrediction" class="card next-codes-card">
+            <button type="button" class="next-codes-head" @click="showNextCodes = !showNextCodes">
+              <div class="nc-left">
+                <span class="nc-tag">下期方案</span>
+                <strong class="mono">
+                  第 {{ nextPrediction.targetPeriod }} 期 · {{ nextPrediction.playLabel }} · 共 {{ nextPrediction.combos }} 注
+                </strong>
+                <small v-if="nextPrediction.fullCombos > nextPrediction.combos" class="muted">
+                  （先整理 {{ nextPrediction.fullCombos }} 组核心组合，再按运气抽 {{ nextPrediction.combos }} 注）
+                </small>
+              </div>
+              <span class="nc-toggle">{{ showNextCodes ? '收起号码 ▲' : '点击查看要打的号码 ▼' }}</span>
+            </button>
+
+            <div v-if="showNextCodes" class="next-codes-body">
+              <div class="nc-toolbar">
+                <span class="muted small">点击下方按钮可直接复制去打码：</span>
+                <span v-if="copyTip" class="green small">{{ copyTip }}</span>
+                <button
+                  type="button"
+                  class="chip-btn"
+                  @click="copyList(nextPrediction.lines.map((l) => l.code5), `第 ${nextPrediction.targetPeriod} 期 ${nextPrediction.combos} 注`)"
+                >
+                  一键复制这 {{ nextPrediction.combos }} 注
+                </button>
+              </div>
+              <div class="codes-wrap mono">
+                <span v-for="l in nextPrediction.lines" :key="l.code5" class="code-pill is-gold">
+                  {{ l.code5 }}
+                </span>
+              </div>
+            </div>
+          </section>
+
           <!-- 压力警示条（破产 / 最大连黑 / 回本门槛） -->
           <section
             class="pressure-bar"
@@ -361,24 +416,70 @@ function pct(r: number, sign = false) {
                         <th>模型命中</th>
                         <th>随机命中</th>
                         <th>模型本周累计</th>
+                        <th>当期号码</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr v-for="d in wk.days" :key="d.period" :class="{ 'is-hit': d.modelHit }">
-                        <td>第{{ d.dayIndex }}天</td>
-                        <td>{{ d.period }}</td>
-                        <td class="gold">{{ d.actual4Str }}</td>
-                        <td>{{ money(d.cost) }}</td>
-                        <td :class="d.modelHit ? 'green' : 'muted'">
-                          {{ d.modelHit ? `中 ${money(d.modelPrize)}` : '未中' }}
-                        </td>
-                        <td :class="d.randomHit ? 'cyan' : 'muted'">
-                          {{ d.randomHit ? `中 ${money(d.randomPrize)}` : '未中' }}
-                        </td>
-                        <td :class="d.modelWeekCum >= 0 ? 'green' : 'red'">
-                          {{ money(d.modelWeekCum, true) }}
-                        </td>
-                      </tr>
+                      <template v-for="d in wk.days" :key="d.period">
+                        <tr
+                          class="clickable-row"
+                          :class="{ 'is-hit': d.modelHit }"
+                          @click="toggleDayCodes(d.period)"
+                        >
+                          <td>第{{ d.dayIndex }}天</td>
+                          <td>{{ d.period }}</td>
+                          <td class="gold">{{ d.actual4Str }}</td>
+                          <td>{{ money(d.cost) }}</td>
+                          <td :class="d.modelHit ? 'green' : 'muted'">
+                            {{ d.modelHit ? `中 ${money(d.modelPrize)}` : '未中' }}
+                          </td>
+                          <td :class="d.randomHit ? 'cyan' : 'muted'">
+                            {{ d.randomHit ? `中 ${money(d.randomPrize)}` : '未中' }}
+                          </td>
+                          <td :class="d.modelWeekCum >= 0 ? 'green' : 'red'">
+                            {{ money(d.modelWeekCum, true) }}
+                          </td>
+                          <td>
+                            <span class="look-btn">
+                              {{ expandedDayPeriod === d.period ? '收起' : `看${d.modelCodes5.length}注` }}
+                            </span>
+                          </td>
+                        </tr>
+                        <tr v-if="expandedDayPeriod === d.period" class="codes-expand-row">
+                          <td colspan="8">
+                            <div class="day-codes-panel">
+                              <div class="dc-head">
+                                <span class="gold">模型当期所打（{{ d.modelCodes5.length }}注）：</span>
+                                <span v-if="d.matchedModelCode5" class="green">命中 {{ d.matchedModelCode5 }}</span>
+                              </div>
+                              <div class="codes-wrap mono">
+                                <span
+                                  v-for="c in d.modelCodes5"
+                                  :key="'m-' + c"
+                                  class="code-pill"
+                                  :class="{ 'is-exact': c === d.matchedModelCode5 }"
+                                >
+                                  {{ c }}
+                                </span>
+                              </div>
+                              <div class="dc-head mt-8">
+                                <span class="muted">纯随机对照当期所打（{{ d.randomCodes5.length }}注）：</span>
+                                <span v-if="d.matchedRandomCode5" class="cyan">命中 {{ d.matchedRandomCode5 }}</span>
+                              </div>
+                              <div class="codes-wrap mono">
+                                <span
+                                  v-for="c in d.randomCodes5"
+                                  :key="'r-' + c"
+                                  class="code-pill is-dim"
+                                  :class="{ 'is-rand-exact': c === d.matchedRandomCode5 }"
+                                >
+                                  {{ c }}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      </template>
                     </tbody>
                   </table>
                 </div>
@@ -738,6 +839,120 @@ function pct(r: number, sign = false) {
 }
 .day-table tr.is-hit {
   background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+.clickable-row {
+  cursor: pointer;
+}
+.clickable-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+.look-btn {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--accent);
+}
+.codes-expand-row td {
+  white-space: normal;
+  background: var(--bg);
+  padding: 10px 12px;
+}
+.day-codes-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dc-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 11px;
+}
+.mt-8 {
+  margin-top: 6px;
+}
+.next-codes-card {
+  padding: 0;
+  overflow: hidden;
+}
+.next-codes-head {
+  width: 100%;
+  padding: 12px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  text-align: left;
+}
+.next-codes-head:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+.nc-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nc-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.nc-toggle {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.next-codes-body {
+  padding: 0 16px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.nc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0 8px;
+}
+.codes-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.code-pill {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text);
+}
+.code-pill.is-gold {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.code-pill.is-dim {
+  color: var(--text-muted);
+}
+.code-pill.is-exact {
+  background: color-mix(in srgb, var(--success) 22%, transparent);
+  border-color: var(--success);
+  color: var(--success);
+  font-weight: 700;
+}
+.code-pill.is-rand-exact {
+  background: color-mix(in srgb, var(--info) 22%, transparent);
+  border-color: var(--info);
+  color: var(--info);
+  font-weight: 700;
 }
 .ticket-list {
   display: flex;

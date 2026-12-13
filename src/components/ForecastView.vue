@@ -203,7 +203,7 @@ function money(v: number, sign = false) {
           </div>
         </section>
         <p class="note legend">
-          柱高 = 算法概率（%）；金色 = 最终选中；带「运」= 运气换进来的号；划线 = 算法本来想选、被运气挤掉的号。
+          柱高 = 算法概率（%）；金色 = 算法整理出的稳定核心号。系统先用这些核心号做好全部组合与形态过滤，开启「缩水上限」后再按运气成分从优质组合池里抽样。
         </p>
 
         <section class="card">

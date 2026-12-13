@@ -298,15 +298,18 @@ export function buildDuplex(
 ): DuplexPrediction {
   const n = Math.max(2, Math.min(6, Math.trunc(settings.codesPerPos)))
   const luck = Math.max(0, Math.min(1, settings.luck))
+
+  // 第一步：纯算法稳稳整理出每个位置的高分候选号（不再在单位置阶段随机乱换）
   const picks: number[][] = [[], [], [], [], []]
   const algoPicks: number[][] = [[], [], [], [], []]
   for (let pos = 0; pos < 5; pos += 1) {
     if (!settings.mask[pos]) continue
-    const rng = mulberry32(hashStr(`${targetPeriod}|${settings.seed}|${pos}`))
-    picks[pos] = pickDigits(details[pos].probs, n, luck, rng)
-    algoPicks[pos] = pickDigits(details[pos].probs, n, 0, () => 0.5)
+    const pure = pickDigits(details[pos].probs, n, 0, () => 0.5)
+    picks[pos] = pure
+    algoPicks[pos] = pure
   }
 
+  // 第二步：基于整理好的核心号展开全部组合，并按概率与形态过滤打分
   const tier = tierOf(settings.mask) as Tier
   const label = playLabelOf(settings.mask)
   let acc: Array<Array<number | null>> = [[]]
@@ -320,23 +323,30 @@ export function buildDuplex(
   }
 
   const fullCombos = acc.length
+  const rng = mulberry32(hashStr(`pool|${targetPeriod}|${settings.seed}`))
   const scored = acc.map((pat) => {
     const tuple = [pat[0], pat[1], pat[2], pat[3], pat[4]] as const
     const code5 = tuple.map((v) => (v === null ? 'X' : String(v))).join('')
+    const baseScore = scoreComboPattern(tuple, details, settings.factors.patternFilter)
+    // 第三步：做好组合后，在组合池内部按「算法得分 + 运气扰动」抽样
+    const u = Math.min(1 - 1e-12, Math.max(1e-12, rng()))
+    const g = -Math.log(-Math.log(u))
+    const sampleScore = baseScore + luck * 1.15 * g
     return {
       tier,
       code4: code5.slice(0, 4),
       code5,
       posLabel: label,
       pattern: tuple,
-      rawScore: scoreComboPattern(tuple, details, settings.factors.patternFilter),
+      baseScore,
+      sampleScore,
     }
   })
 
-  scored.sort((a, b) => b.rawScore - a.rawScore)
+  scored.sort((a, b) => b.sampleScore - a.sampleScore)
   const cap = settings.maxCombos > 0 ? Math.min(settings.maxCombos, scored.length) : scored.length
-  const kept = scored.slice(0, cap)
-  const maxS = kept[0]?.rawScore ?? 0
+  const kept = scored.slice(0, cap).sort((a, b) => b.baseScore - a.baseScore)
+  const maxS = kept[0]?.baseScore ?? 0
 
   const lines: PositionedBetLine[] = kept.map((item) => ({
     tier: item.tier,
@@ -344,7 +354,7 @@ export function buildDuplex(
     code5: item.code5,
     posLabel: item.posLabel,
     pattern: item.pattern,
-    score: Math.max(50, Math.round(Math.exp((item.rawScore - maxS) * 0.35) * 100)),
+    score: Math.max(50, Math.round(Math.exp((item.baseScore - maxS) * 0.35) * 100)),
   }))
 
   return {
