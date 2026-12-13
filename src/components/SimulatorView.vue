@@ -352,7 +352,12 @@ function pct(r: number, sign = false) {
           <section class="card">
             <h3 class="tbl-h3">逐周（7期）明细（点击任意一天查看当期动态打法与全部号码）</h3>
             <div class="week-list">
-              <div v-for="wk in simReport.weeksNewestFirst" :key="wk.weekIndex" class="week-box" :class="{ 'is-win': wk.modelProfit > 0 }">
+              <div
+                v-for="wk in simReport.weeksNewestFirst"
+                :key="wk.weekIndex"
+                class="week-box"
+                :class="{ 'is-win': wk.modelProfit > 0, 'is-rand-win': wk.modelProfit <= 0 && wk.randomProfit > 0 }"
+              >
                 <button type="button" class="week-summary" @click="toggleWeek(wk.weekIndex)">
                   <div class="wk-col">
                     <strong class="mono">{{ wk.label }}</strong>
@@ -360,12 +365,14 @@ function pct(r: number, sign = false) {
                   </div>
                   <div class="wk-mid mono">
                     <span>周投入 {{ money(wk.cost) }}</span>
-                    <span>模型有奖 <b>{{ wk.modelWinDays }}</b> 天</span>
-                    <span class="muted">随机有奖 {{ wk.randomWinDays }} 天</span>
+                    <span :class="wk.modelWinDays > 0 ? 'green' : 'muted'">模型有奖 <b>{{ wk.modelWinDays }}</b> 天</span>
+                    <span :class="wk.randomWinDays > 0 ? 'cyan' : 'muted'">随机有奖 <b>{{ wk.randomWinDays }}</b> 天</span>
                   </div>
                   <div class="wk-right mono">
                     <strong :class="wk.modelProfit >= 0 ? 'green' : 'red'">模型 {{ money(wk.modelProfit, true) }}</strong>
-                    <small class="muted">随机 {{ money(wk.randomProfit, true) }}</small>
+                    <strong class="rand-wk-val" :class="wk.randomProfit >= 0 ? 'cyan' : 'red'">
+                      随机 {{ money(wk.randomProfit, true) }}
+                    </strong>
                   </div>
                 </button>
 
@@ -379,26 +386,44 @@ function pct(r: number, sign = false) {
                         <th>当期动态定位</th>
                         <th>模型中奖</th>
                         <th>随机中奖</th>
-                        <th>本周累计</th>
+                        <th>模型周累计</th>
+                        <th>随机周累计</th>
                         <th>号码</th>
                       </tr>
                     </thead>
                     <tbody>
                       <template v-for="d in wk.days" :key="d.period">
-                        <tr class="clickable-row" :class="{ 'is-hit': d.modelHit }" @click="toggleDayCodes(d.period)">
+                        <tr
+                          class="clickable-row"
+                          :class="{ 'is-hit': d.modelHit, 'is-rand-hit': !d.modelHit && d.randomHit }"
+                          @click="toggleDayCodes(d.period)"
+                        >
                           <td>第{{ d.dayIndex }}天</td>
                           <td>{{ d.period }}</td>
                           <td class="gold">{{ d.actual5Str }}</td>
                           <td class="focus-td">{{ d.focusSummary }}</td>
-                          <td :class="d.modelHit ? 'green' : 'muted'">{{ d.modelHit ? money(d.modelPrize) : '—' }}</td>
-                          <td :class="d.randomHit ? 'cyan' : 'muted'">{{ d.randomHit ? money(d.randomPrize) : '—' }}</td>
+                          <td :class="d.modelHit ? 'green' : 'muted'">
+                            <template v-if="d.modelHit">
+                              {{ money(d.modelPrize) }}
+                              <small>({{ d.matchedModelCodes5.map(fmtCodeStr).join(' ') }})</small>
+                            </template>
+                            <template v-else>—</template>
+                          </td>
+                          <td :class="d.randomHit ? 'cyan' : 'muted'">
+                            <template v-if="d.randomHit">
+                              {{ money(d.randomPrize) }}
+                              <small>({{ d.matchedRandomCodes5.map(fmtCodeStr).join(' ') }})</small>
+                            </template>
+                            <template v-else>—</template>
+                          </td>
                           <td :class="d.modelWeekCum >= 0 ? 'green' : 'red'">{{ money(d.modelWeekCum, true) }}</td>
+                          <td :class="d.randomWeekCum >= 0 ? 'cyan' : 'red'">{{ money(d.randomWeekCum, true) }}</td>
                           <td>
                             <span class="look-btn">{{ expandedDayPeriod === d.period ? '收起' : `看${d.modelLines.length}注` }}</span>
                           </td>
                         </tr>
                         <tr v-if="expandedDayPeriod === d.period" class="codes-expand-row">
-                          <td colspan="8">
+                          <td colspan="9">
                             <div class="day-codes-panel">
                               <div class="dc-head">
                                 <span class="gold">模型当期混合所打（{{ d.modelLines.length }}注）：</span>
@@ -848,6 +873,12 @@ function pct(r: number, sign = false) {
 .week-box.is-win {
   border-color: color-mix(in srgb, var(--success) 50%, var(--border-subtle));
 }
+.week-box.is-rand-win {
+  border-color: color-mix(in srgb, var(--info) 50%, var(--border-subtle));
+}
+.rand-wk-val {
+  font-size: 13px;
+}
 .week-summary {
   width: 100%;
   text-align: left;
@@ -899,6 +930,9 @@ function pct(r: number, sign = false) {
 }
 .day-table tr.is-hit {
   background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+.day-table tr.is-rand-hit {
+  background: color-mix(in srgb, var(--info) 10%, transparent);
 }
 .clickable-row {
   cursor: pointer;
