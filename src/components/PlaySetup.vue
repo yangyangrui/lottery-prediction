@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 import { useLotteryData } from '@/composables/useLotteryData'
-import { FOUR_POSITIONS, playLabelOf, type FactorSwitches } from '@/utils/fourDigitEngine'
+import { FIVE_POSITIONS, playLabelOf, type FactorSwitches } from '@/utils/fourDigitEngine'
 
 const {
   mask,
@@ -45,10 +45,10 @@ const luckLabel = computed(() => {
 <template>
   <div class="setup">
     <div class="row">
-      <span class="lbl">定位位置（2~4位）</span>
+      <span class="lbl">定位位置（2~5位）</span>
       <div class="pos-toggles">
         <button
-          v-for="(name, i) in FOUR_POSITIONS"
+          v-for="(name, i) in FIVE_POSITIONS"
           :key="name"
           type="button"
           class="pos-btn"

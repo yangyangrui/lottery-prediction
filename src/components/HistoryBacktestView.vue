@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
-import { FOUR_POSITIONS } from '@/utils/fourDigitEngine'
+import { FIVE_POSITIONS } from '@/utils/fourDigitEngine'
 
 const { loading, errorText, evalWeeks, backtestRows, setEvalWeeks, refresh } = useLotteryData()
 
@@ -104,7 +104,7 @@ const stats = computed(() => {
 
               <div class="c-open mono">
                 <span
-                  v-for="(d, idx) in r.actual4"
+                  v-for="(d, idx) in r.actual5"
                   :key="idx"
                   class="ball"
                   :class="{
@@ -114,20 +114,19 @@ const stats = computed(() => {
                 >
                   {{ d }}
                 </span>
-                <span class="ball is-off">{{ r.actual5th }}</span>
               </div>
 
               <div class="c-picks mono small">
                 <div>
                   <span class="gold">模型：</span>
                   <span v-for="(arr, p) in r.model.picks" :key="'m' + p" class="p-seg">
-                    {{ FOUR_POSITIONS[p] }}{{ r.model.mask[p] ? arr.join('') : 'X' }}
+                    {{ FIVE_POSITIONS[p] }}{{ r.model.mask[p] ? arr.join('') : 'X' }}
                   </span>
                 </div>
                 <div class="muted">
                   <span>随机：</span>
                   <span v-for="(arr, p) in r.randomPicks" :key="'r' + p" class="p-seg">
-                    {{ FOUR_POSITIONS[p] }}{{ r.model.mask[p] ? arr.join('') : 'X' }}
+                    {{ FIVE_POSITIONS[p] }}{{ r.model.mask[p] ? arr.join('') : 'X' }}
                   </span>
                 </div>
               </div>

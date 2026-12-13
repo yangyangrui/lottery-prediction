@@ -162,7 +162,7 @@ export function runFlatWeeklySim(
         dayIndex: d + 1,
         period: row.period,
         day: row.day,
-        actual4Str: row.actual4.join(''),
+        actual4Str: row.actual5.join(''),
         cost,
         modelHit: row.modelHit,
         randomHit: row.randomHit,
@@ -230,14 +230,15 @@ export function settleUserTicket(ticket: UserSimTicket, map: Map<string, PlwReco
   const rec = map.get(ticket.targetPeriod)
   if (!rec) return { ...ticket, status: 'pending', prize: 0, profit: 0 }
   let hit = true
-  for (let p = 0; p < 4; p += 1) {
+  const len = Math.min(5, ticket.mask.length)
+  for (let p = 0; p < len; p += 1) {
     if (ticket.mask[p] && !ticket.picks[p].includes(rec.digits[p])) hit = false
   }
   const prize = hit ? ticket.prizePerHit : 0
   return {
     ...ticket,
     status: hit ? 'won' : 'lost',
-    actual4Str: rec.digits.slice(0, 4).join(''),
+    actual4Str: rec.digits.join(''),
     prize,
     profit: round2(prize - ticket.cost),
   }

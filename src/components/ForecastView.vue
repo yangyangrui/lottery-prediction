@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
-import { FOUR_POSITIONS } from '@/utils/fourDigitEngine'
+import { FIVE_POSITIONS } from '@/utils/fourDigitEngine'
 
 const emit = defineEmits<{ (e: 'go-sim'): void }>()
 
@@ -41,7 +41,9 @@ const lines = computed(() => nextPrediction.value?.lines ?? [])
 const visibleLines = computed(() => (showAll.value ? lines.value : lines.value.slice(0, 60)))
 
 const codeText = computed(() =>
-  lines.value.map((l) => (codeLen.value === 5 ? l.code5 : l.code4)).join(copySep.value === 'space' ? ' ' : '\n'),
+  lines.value
+    .map((l) => (codeLen.value === 5 || mask.value[4] ? l.code5 : l.code4))
+    .join(copySep.value === 'space' ? ' ' : '\n'),
 )
 
 function isPicked(pos: number, d: number) {
@@ -105,7 +107,9 @@ function money(v: number, sign = false) {
           <div class="muted small">上期开奖（第 {{ latestRecord?.period ?? '—' }} 期）</div>
           <div v-if="latestRecord" class="open-balls">
             <span v-for="(d, i) in latestRecord.digits.slice(0, 4)" :key="i" class="open-ball">{{ d }}</span>
-            <span class="open-ball is-fifth" title="个位不打">{{ latestRecord.digits[4] }}</span>
+            <span class="open-ball" :class="{ 'is-fifth': !mask[4] }" :title="mask[4] ? '个位已启用' : '未选个位'">
+              {{ latestRecord.digits[4] }}
+            </span>
             <span class="next-tag">下期 <b class="mono accent">{{ nextPrediction?.targetPeriod ?? '—' }}</b></span>
           </div>
         </div>
@@ -148,7 +152,7 @@ function money(v: number, sign = false) {
           </div>
           <div><span>本期成本</span><b class="mono">{{ money(cost) }}</b></div>
           <div><span>中 1 注奖金</span><b class="mono gold">{{ money(prizePerHit) }}</b></div>
-          <div><span>理论命中率</span><b class="mono">{{ (hitRate * 100).toFixed(1) }}%</b></div>
+          <div><span>理论命中率</span><b class="mono">{{ (hitRate * 100).toFixed(hitRate < 0.001 ? 3 : 2) }}%</b></div>
           <div>
             <span>每期理论期望</span>
             <b class="mono" :class="expectedNet >= 0 ? 'green' : 'red'">{{ money(expectedNet, true) }}</b>
@@ -170,7 +174,7 @@ function money(v: number, sign = false) {
             :class="{ 'is-off': !mask[pos] }"
           >
             <div class="pos-head">
-              <b>{{ FOUR_POSITIONS[pos] }}位</b>
+              <b>{{ FIVE_POSITIONS[pos] }}位</b>
               <span v-if="mask[pos]" class="gold small mono">选 {{ nextPrediction.picks[pos].join(' ') }}</span>
               <span v-else class="muted small">X 不定位</span>
             </div>
@@ -208,7 +212,7 @@ function money(v: number, sign = false) {
               第 {{ nextPrediction.targetPeriod }} 期 · {{ nextPrediction.playLabel }} {{ codesPerPos }}码复式 · 共 {{ combos }} 注
             </h3>
             <div class="actions">
-              <div class="seg">
+              <div v-if="!mask[4]" class="seg">
                 <button type="button" class="seg-btn" :class="{ 'is-on': codeLen === 5 }" @click="codeLen = 5">38XXX</button>
                 <button type="button" class="seg-btn" :class="{ 'is-on': codeLen === 4 }" @click="codeLen = 4">38XX</button>
               </div>
@@ -228,7 +232,7 @@ function money(v: number, sign = false) {
 
           <div class="code-grid">
             <span v-for="l in visibleLines" :key="l.code5" class="code-chip mono">
-              {{ codeLen === 5 ? l.code5 : l.code4 }}
+              {{ codeLen === 5 || mask[4] ? l.code5 : l.code4 }}
             </span>
           </div>
           <button v-if="lines.length > 60" type="button" class="link-btn more" @click="showAll = !showAll">
@@ -363,8 +367,8 @@ function money(v: number, sign = false) {
 }
 .pos-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
 }
 .pos-card {
   padding: 12px;

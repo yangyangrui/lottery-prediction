@@ -1,21 +1,18 @@
 import type { PlwRecord } from '@/api/history'
 
 export const FOUR_POSITIONS = ['万', '千', '百', '十'] as const
+export const FIVE_POSITIONS = ['万', '千', '百', '十', '个'] as const
 export type FourPositionLabel = (typeof FOUR_POSITIONS)[number]
-export type PosMask = readonly [boolean, boolean, boolean, boolean]
-export type Tier = 2 | 3 | 4
+export type FivePositionLabel = (typeof FIVE_POSITIONS)[number]
+export type PosMask = readonly [boolean, boolean, boolean, boolean, boolean]
+export type Tier = 2 | 3 | 4 | 5
 
 /** 可自由开关的统计学 / 民间规律因子 */
 export interface FactorSwitches {
-  /** 45期欠出均值回归 + 5~20期黄金遗漏回补 */
   omissionRevert: boolean
-  /** 同位/跨位马尔可夫转移 */
   markov: boolean
-  /** 民间规律：斜连码(如3->4->5) + 重号/±1邻号 */
   diagonalNeighbor: boolean
-  /** 民间规律：对码(0-5/1-6/2-7/3-8/4-9) 与合10码 */
   mirrorPair: boolean
-  /** 组合缩水形态加权：去豹子、黄金和值/跨度/AC复杂度 */
   patternFilter: boolean
 }
 
@@ -38,29 +35,28 @@ export interface DigitInfo {
 
 export interface PositionDetail {
   posIndex: number
-  label: FourPositionLabel
+  label: FivePositionLabel
   probs: number[]
   ranked: DigitInfo[]
 }
 
 export interface PositionedBetLine {
   tier: Tier
+  /** 4 位前四简写（仅当未选个位时有意义） */
   code4: string
+  /** 5 位标准排五快译格式（如 38XXX / 3852X / 38527） */
   code5: string
   posLabel: string
-  pattern: readonly [number | null, number | null, number | null, number | null]
+  pattern: readonly [number | null, number | null, number | null, number | null, number | null]
   score: number
 }
 
 export interface DuplexSettings {
   mask: PosMask
-  /** 每个定位选几个号（3/4/5） */
   codesPerPos: number
-  /** 每期缩水上限：0 表示不缩水（全展开），如 10/20/30 表示从复式里缩水精选前 N 注 */
+  /** 每期缩水上限：0 表示不缩水（全展开） */
   maxCombos: number
-  /** 运气成分 0~1 */
   luck: number
-  /** 摇号种子 */
   seed: number
   factors: FactorSwitches
 }
@@ -72,9 +68,7 @@ export interface DuplexPrediction {
   playLabel: string
   picks: number[][]
   algoPicks: number[][]
-  /** 复式全展开总注数（如 4^4 = 256） */
   fullCombos: number
-  /** 缩水后实际投注注数（如 30） */
   combos: number
   lines: PositionedBetLine[]
 }
@@ -82,8 +76,7 @@ export interface DuplexPrediction {
 export interface BacktestRow {
   period: string
   day: string
-  actual4: readonly [number, number, number, number]
-  actual5th: number
+  actual5: readonly [number, number, number, number, number]
   model: DuplexPrediction
   randomLines: PositionedBetLine[]
   randomPicks: number[][]
@@ -106,9 +99,10 @@ export function tierOf(mask: PosMask): number {
 }
 
 export function playLabelOf(mask: PosMask): string {
-  const names = FOUR_POSITIONS.filter((_, i) => mask[i]).join('')
   const k = tierOf(mask)
-  return `${names}${['', '', '二', '三', '四'][k] ?? ''}字定`
+  if (k === 5) return '五字定（排列五直选）'
+  const names = FIVE_POSITIONS.filter((_, i) => mask[i]).join('')
+  return `${names}${['', '', '二', '三', '四', '五'][k] ?? ''}字定`
 }
 
 function calcAC(nums: number[]): number {
@@ -122,7 +116,6 @@ function calcAC(nums: number[]): number {
   return Math.max(0, diffs.size - (nums.length - 1))
 }
 
-/** 单位置多因子打分（可按开关自由启用） */
 function computePosDetail(train: PlwRecord[], pos: number, factors: FactorSwitches): PositionDetail {
   const n = train.length
   const s = train.map((r) => r.digits[pos])
@@ -157,46 +150,42 @@ function computePosDetail(train: PlwRecord[], pos: number, factors: FactorSwitch
   const prevRow = n >= 1 ? train[n - 1].digits : [0, 0, 0, 0, 0]
   const cross = new Array<number>(10).fill(1)
   for (let i = 1; i < n; i += 1) {
-    const p4 = train[i - 1].digits
-    for (let q = 0; q < 4; q += 1) {
-      if (p4[q] === prevRow[q]) cross[train[i].digits[pos]] += 0.35
+    const p5 = train[i - 1].digits
+    for (let q = 0; q < 5; q += 1) {
+      if (p5[q] === prevRow[q]) cross[train[i].digits[pos]] += 0.3
     }
   }
   const pMarkov = norm(norm(trans).map((v, d) => 0.6 * v + 0.4 * norm(cross)[d]))
 
-  // 3. 民间规律：斜连码 (3->4->5 / 7->6->5) + 重号 + ±1 邻号
+  // 3. 民间规律：斜连码 + 重号 + ±1 邻号
   const diagRaw = new Array<number>(10).fill(0.08)
   if (n >= 1) {
-    diagRaw[prev1] += 0.11 // 重号
-    diagRaw[(prev1 + 1) % 10] += 0.12 // 右邻
-    diagRaw[(prev1 + 9) % 10] += 0.12 // 左邻
+    diagRaw[prev1] += 0.11
+    diagRaw[(prev1 + 1) % 10] += 0.12
+    diagRaw[(prev1 + 9) % 10] += 0.12
   }
   if (n >= 2) {
     const step = prev1 - prev2
     if (step === 1 || step === -1) {
       const nextDiag = prev1 + step
-      if (nextDiag >= 0 && nextDiag <= 9) diagRaw[nextDiag] += 0.24 // 三连斜连码
+      if (nextDiag >= 0 && nextDiag <= 9) diagRaw[nextDiag] += 0.24
     }
   }
   const pDiag = norm(diagRaw)
 
-  // 4. 民间规律：对码（差5：0-5, 1-6, 2-7, 3-8, 4-9）+ 合10码（如 3<->7, 2<->8）
+  // 4. 民间规律：对码（差5）+ 合10码
   const mirrorRaw = new Array<number>(10).fill(0.085)
   if (n >= 1) {
-    mirrorRaw[(prev1 + 5) % 10] += 0.18 // 对码
-    mirrorRaw[(10 - prev1) % 10] += 0.11 // 合10码
-    // 近期上两期同位和尾的黄金分割偏移（+3 / +6）
-    if (n >= 2) {
-      mirrorRaw[(prev1 + prev2) % 10] += 0.08
-    }
+    mirrorRaw[(prev1 + 5) % 10] += 0.18
+    mirrorRaw[(10 - prev1) % 10] += 0.11
+    if (n >= 2) mirrorRaw[(prev1 + prev2) % 10] += 0.08
   }
   const pMirror = norm(mirrorRaw)
 
-  // 按开关融合
   const active: Array<{ w: number; dist: number[] }> = []
   if (factors.omissionRevert) active.push({ w: 0.38, dist: pRev })
   if (factors.markov) active.push({ w: 0.26, dist: pMarkov })
-  if (factors.diagonalNeighbor) active.push({ w: 0.20, dist: pDiag })
+  if (factors.diagonalNeighbor) active.push({ w: 0.2, dist: pDiag })
   if (factors.mirrorPair) active.push({ w: 0.16, dist: pMirror })
 
   let probs: number[]
@@ -223,11 +212,11 @@ function computePosDetail(train: PlwRecord[], pos: number, factors: FactorSwitch
     })
     .sort((a, b) => b.prob - a.prob || a.digit - b.digit)
 
-  return { posIndex: pos, label: FOUR_POSITIONS[pos], probs, ranked }
+  return { posIndex: pos, label: FIVE_POSITIONS[pos], probs, ranked }
 }
 
 export function computePositionDetails(train: PlwRecord[], factors: FactorSwitches): PositionDetail[] {
-  return [0, 1, 2, 3].map((p) => computePosDetail(train, p, factors))
+  return [0, 1, 2, 3, 4].map((p) => computePosDetail(train, p, factors))
 }
 
 function hashStr(str: string): number {
@@ -262,15 +251,14 @@ function pickDigits(probs: number[], n: number, luck: number, rng: () => number)
     .sort((a, b) => a - b)
 }
 
-/** 计算单注组合的综合得分（位置概率 + 可选形态过滤加权） */
 function scoreComboPattern(
-  pat: readonly [number | null, number | null, number | null, number | null],
+  pat: readonly [number | null, number | null, number | null, number | null, number | null],
   details: PositionDetail[],
   usePatternFilter: boolean,
 ): number {
   const nums: number[] = []
   let logP = 0
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     const d = pat[i]
     if (d !== null) {
       nums.push(d)
@@ -284,9 +272,10 @@ function scoreComboPattern(
   const span = Math.max(...nums) - Math.min(...nums)
   const ac = calcAC(nums)
 
-  // 剔除/大幅降权全同豹子号与极端边缘和值
   if (k >= 3 && span === 0) logP -= 2.5
-  if (k === 3) {
+  if (k === 2) {
+    if (sum < 3 || sum > 15) logP -= 0.2
+  } else if (k === 3) {
     if (sum < 6 || sum > 21) logP -= 0.45
     if (span < 2 || span > 8) logP -= 0.25
     if (ac < 1) logP -= 0.4
@@ -294,8 +283,10 @@ function scoreComboPattern(
     if (sum < 9 || sum > 27) logP -= 0.55
     if (span < 3) logP -= 0.45
     if (ac < 2) logP -= 0.45
-  } else if (k === 2) {
-    if (sum < 3 || sum > 15) logP -= 0.2
+  } else if (k === 5) {
+    if (sum < 11 || sum > 34) logP -= 0.6
+    if (span < 4) logP -= 0.45
+    if (ac < 3) logP -= 0.5
   }
   return logP
 }
@@ -307,9 +298,9 @@ export function buildDuplex(
 ): DuplexPrediction {
   const n = Math.max(2, Math.min(6, Math.trunc(settings.codesPerPos)))
   const luck = Math.max(0, Math.min(1, settings.luck))
-  const picks: number[][] = [[], [], [], []]
-  const algoPicks: number[][] = [[], [], [], []]
-  for (let pos = 0; pos < 4; pos += 1) {
+  const picks: number[][] = [[], [], [], [], []]
+  const algoPicks: number[][] = [[], [], [], [], []]
+  for (let pos = 0; pos < 5; pos += 1) {
     if (!settings.mask[pos]) continue
     const rng = mulberry32(hashStr(`${targetPeriod}|${settings.seed}|${pos}`))
     picks[pos] = pickDigits(details[pos].probs, n, luck, rng)
@@ -319,7 +310,7 @@ export function buildDuplex(
   const tier = tierOf(settings.mask) as Tier
   const label = playLabelOf(settings.mask)
   let acc: Array<Array<number | null>> = [[]]
-  for (let pos = 0; pos < 4; pos += 1) {
+  for (let pos = 0; pos < 5; pos += 1) {
     const next: Array<Array<number | null>> = []
     for (const pre of acc) {
       if (!settings.mask[pos]) next.push([...pre, null])
@@ -330,12 +321,12 @@ export function buildDuplex(
 
   const fullCombos = acc.length
   const scored = acc.map((pat) => {
-    const tuple = [pat[0], pat[1], pat[2], pat[3]] as const
-    const code4 = tuple.map((v) => (v === null ? 'X' : String(v))).join('')
+    const tuple = [pat[0], pat[1], pat[2], pat[3], pat[4]] as const
+    const code5 = tuple.map((v) => (v === null ? 'X' : String(v))).join('')
     return {
       tier,
-      code4,
-      code5: `${code4}X`,
+      code4: code5.slice(0, 4),
+      code5,
       posLabel: label,
       pattern: tuple,
       rawScore: scoreComboPattern(tuple, details, settings.factors.patternFilter),
@@ -369,7 +360,6 @@ export function buildDuplex(
   }
 }
 
-/** 对照组：随机选同样个数、并且缩水到完全相同的注数（保证公平对比） */
 export function buildRandomTicket(
   settings: DuplexSettings,
   targetCombos: number,
@@ -377,8 +367,8 @@ export function buildRandomTicket(
 ): { picks: number[][]; lines: PositionedBetLine[] } {
   const n = Math.max(2, Math.min(6, Math.trunc(settings.codesPerPos)))
   const rng = mulberry32(hashStr(`rand|${period}|${settings.seed}`))
-  const picks: number[][] = [[], [], [], []]
-  for (let pos = 0; pos < 4; pos += 1) {
+  const picks: number[][] = [[], [], [], [], []]
+  for (let pos = 0; pos < 5; pos += 1) {
     if (!settings.mask[pos]) continue
     const digits = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     for (let i = digits.length - 1; i > 0; i -= 1) {
@@ -391,7 +381,7 @@ export function buildRandomTicket(
   const tier = tierOf(settings.mask) as Tier
   const label = playLabelOf(settings.mask)
   let acc: Array<Array<number | null>> = [[]]
-  for (let pos = 0; pos < 4; pos += 1) {
+  for (let pos = 0; pos < 5; pos += 1) {
     const next: Array<Array<number | null>> = []
     for (const pre of acc) {
       if (!settings.mask[pos]) next.push([...pre, null])
@@ -400,25 +390,27 @@ export function buildRandomTicket(
     acc = next
   }
 
-  // Fisher-Yates 洗牌后取前 targetCombos 注，确保随机对照组注数与模型 100% 一致
   for (let i = acc.length - 1; i > 0; i -= 1) {
     const j = Math.floor(rng() * (i + 1))
     ;[acc[i], acc[j]] = [acc[j], acc[i]]
   }
   const kept = acc.slice(0, targetCombos)
   const lines: PositionedBetLine[] = kept.map((pat) => {
-    const tuple = [pat[0], pat[1], pat[2], pat[3]] as const
-    const code4 = tuple.map((v) => (v === null ? 'X' : String(v))).join('')
-    return { tier, code4, code5: `${code4}X`, posLabel: label, pattern: tuple, score: 100 }
+    const tuple = [pat[0], pat[1], pat[2], pat[3], pat[4]] as const
+    const code5 = tuple.map((v) => (v === null ? 'X' : String(v))).join('')
+    return { tier, code4: code5.slice(0, 4), code5, posLabel: label, pattern: tuple, score: 100 }
   })
 
   return { picks, lines }
 }
 
-export function isLineHit(line: PositionedBetLine, actual4: readonly [number, number, number, number]): boolean {
-  for (let i = 0; i < 4; i += 1) {
+export function isLineHit(
+  line: PositionedBetLine,
+  actual5: readonly [number, number, number, number, number],
+): boolean {
+  for (let i = 0; i < 5; i += 1) {
     const p = line.pattern[i]
-    if (p !== null && p !== actual4[i]) return false
+    if (p !== null && p !== actual5[i]) return false
   }
   return true
 }
@@ -430,19 +422,18 @@ export function buildBacktestRow(
 ): BacktestRow {
   const model = buildDuplex(details, settings, target.period)
   const rand = buildRandomTicket(settings, model.combos, target.period)
-  const actual4 = [target.digits[0], target.digits[1], target.digits[2], target.digits[3]] as const
-  const posHits = [0, 1, 2, 3].map((p) => (settings.mask[p] ? model.picks[p].includes(actual4[p]) : null))
+  const actual5 = target.digits
+  const posHits = [0, 1, 2, 3, 4].map((p) => (settings.mask[p] ? model.picks[p].includes(actual5[p]) : null))
 
   return {
     period: target.period,
     day: target.day,
-    actual4,
-    actual5th: target.digits[4],
+    actual5,
     model,
     randomLines: rand.lines,
     randomPicks: rand.picks,
-    modelHit: model.lines.some((l) => isLineHit(l, actual4)),
-    randomHit: rand.lines.some((l) => isLineHit(l, actual4)),
+    modelHit: model.lines.some((l) => isLineHit(l, actual5)),
+    randomHit: rand.lines.some((l) => isLineHit(l, actual5)),
     posHits,
   }
 }

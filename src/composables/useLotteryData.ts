@@ -24,7 +24,7 @@ const loading = shallowRef(false)
 const errorText = shallowRef('')
 const initialized = shallowRef(false)
 
-const mask = shallowRef<PosMask>([true, true, false, false])
+const mask = shallowRef<PosMask>([true, true, false, false, false])
 const codesPerPos = shallowRef(4)
 /** 默认缩水上限 30 注（0 = 全展开不缩水） */
 const maxCombos = shallowRef(30)
@@ -33,7 +33,8 @@ const seed = shallowRef(1)
 const factors = shallowRef<FactorSwitches>({ ...DEFAULT_FACTORS })
 const evalWeeks = shallowRef(12)
 const unitPrice = shallowRef(2)
-const odds = shallowRef<OddsTable>({ 2: 95, 3: 950, 4: 9500 })
+/** 赔率表：2元一注时，五字定 50000×2 = 10万元 */
+const odds = shallowRef<OddsTable>({ 2: 95, 3: 950, 4: 9500, 5: 50000 })
 const bankroll = shallowRef(2000)
 
 function readCache(): PlwRecord[] | null {
@@ -144,10 +145,10 @@ const simReport = computed(() =>
 )
 
 function toggleMaskPos(i: number) {
-  const next = [...mask.value] as [boolean, boolean, boolean, boolean]
+  const next = [...mask.value] as [boolean, boolean, boolean, boolean, boolean]
   next[i] = !next[i]
   const k = tierOf(next)
-  if (k < 2 || k > 4) return
+  if (k < 2 || k > 5) return
   mask.value = next
 }
 
@@ -157,7 +158,7 @@ function toggleFactor(key: keyof FactorSwitches) {
 
 /** 一键重置全部模拟参数到默认状态 */
 function resetDefaults() {
-  mask.value = [true, true, false, false]
+  mask.value = [true, true, false, false, false]
   codesPerPos.value = 4
   maxCombos.value = 30
   luck.value = 0.3
@@ -165,7 +166,7 @@ function resetDefaults() {
   factors.value = { ...DEFAULT_FACTORS }
   evalWeeks.value = 12
   unitPrice.value = 2
-  odds.value = { 2: 95, 3: 950, 4: 9500 }
+  odds.value = { 2: 95, 3: 950, 4: 9500, 5: 50000 }
   bankroll.value = 2000
 }
 

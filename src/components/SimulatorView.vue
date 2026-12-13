@@ -337,7 +337,7 @@ function pct(r: number, sign = false) {
                       <tr>
                         <th>周进度</th>
                         <th>期号</th>
-                        <th>开奖前四</th>
+                        <th>开奖号</th>
                         <th>当期成本</th>
                         <th>模型命中</th>
                         <th>随机命中</th>
@@ -422,9 +422,9 @@ function pct(r: number, sign = false) {
               <div class="t-body mono">
                 选号：
                 <span v-for="(arr, p) in t.picks" :key="p" class="pick-seg">
-                  {{ ['万', '千', '百', '十'][p] }}:{{ t.mask[p] ? arr.join('') : 'X' }}
+                  {{ ['万', '千', '百', '十', '个'][p] }}:{{ t.mask[p] ? arr.join('') : 'X' }}
                 </span>
-                <div v-if="t.actual4Str" class="muted">实际开奖前四：<b>{{ t.actual4Str }}</b></div>
+                <div v-if="t.actual4Str" class="muted">实际开奖：<b>{{ t.actual4Str }}</b></div>
               </div>
 
               <div class="t-foot mono">
