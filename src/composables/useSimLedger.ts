@@ -6,8 +6,9 @@ import {
   type SettledSimTicket,
   type UserSimTicket,
 } from '@/utils/betSimulator'
+import type { PositionedBetLine } from '@/utils/fourDigitEngine'
 
-const STORAGE_KEY = 'plw_lowcost_tickets_v2'
+const STORAGE_KEY = 'plw_pyramid_234_tickets_v3'
 
 function loadFromStorage(): UserSimTicket[] {
   try {
@@ -24,29 +25,30 @@ function saveToStorage(list: UserSimTicket[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
   } catch {
-    // ignore quota error
+    // ignore
   }
 }
 
 const tickets = ref<UserSimTicket[]>(loadFromStorage())
 
-export interface AddLowCostTicketInput {
+export interface AddPyramidTicketInput {
   targetPeriod: string
-  strategyName: string
-  p3Codes: string[]
-  p4Codes: string[]
+  modeName: string
+  lines: PositionedBetLine[]
   unitPrice: number
-  p3Prize: number
-  p4Prize: number
+  m2: number
+  odds2: number
+  odds3: number
+  odds4: number
 }
 
-function addTicket(input: AddLowCostTicketInput): UserSimTicket {
-  // 硬性守护：每单总组数绝不超过 30 组
-  const p3 = input.p3Codes.slice(0, 30)
-  const remain = Math.max(0, 30 - p3.length)
-  const p4 = input.p4Codes.slice(0, remain)
-  const totalLines = p3.length + p4.length
-  const cost = Number((totalLines * input.unitPrice).toFixed(2))
+function addTicket(input: AddPyramidTicketInput): UserSimTicket {
+  // 硬性守护：单期绝不超过 30 组
+  const safeLines = input.lines.slice(0, 30)
+  const n2 = safeLines.filter((x) => x.tier === 2).length
+  const n34 = safeLines.length - n2
+  const m2 = Math.max(1, input.m2)
+  const cost = Number(((n2 * m2 + n34) * input.unitPrice).toFixed(2))
 
   const now = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -56,13 +58,14 @@ function addTicket(input: AddLowCostTicketInput): UserSimTicket {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     createdAt,
     targetPeriod: input.targetPeriod,
-    strategyName: input.strategyName,
-    p3Codes: p3,
-    p4Codes: p4,
-    totalLines,
+    modeName: input.modeName,
+    lines: safeLines,
+    totalLines: safeLines.length,
     unitPrice: input.unitPrice,
-    p3Prize: input.p3Prize,
-    p4Prize: input.p4Prize,
+    m2,
+    odds2: input.odds2,
+    odds3: input.odds3,
+    odds4: input.odds4,
     cost,
   }
 

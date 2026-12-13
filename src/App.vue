@@ -30,8 +30,8 @@ function openTab(next: BoardTab) {
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <h1>排列五 · 低成本30组缩水工具</h1>
-        <p>七维容错过滤 · 旋转覆盖分散 · 7天周期止盈</p>
+        <h1>排列五 · 二/三/四字定30组工具</h1>
+        <p>二字定保底回血 · 三四字1倍冲奖 · 7天周期止盈</p>
       </div>
 
       <nav class="desktop-nav" aria-label="主导航">

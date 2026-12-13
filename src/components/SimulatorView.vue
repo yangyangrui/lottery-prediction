@@ -1,27 +1,26 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
 import {
-  defaultPrizesForUnit,
-  runWeeklyCycleSim,
+  PORTFOLIO_METAS,
+  runWeeklyPyramidSim,
   STAKE_PACES,
-  STRATEGY_METAS,
   type StakePace,
 } from '@/utils/betSimulator'
-import type { BudgetStrategy } from '@/utils/fourDigitEngine'
+import type { ComboPortfolioMode } from '@/utils/fourDigitEngine'
 
 const {
   records,
   loading,
   errorText,
   maxLines,
-  strategy,
+  portfolioMode,
   evalWeeks,
   historyEval,
   setMaxLines,
-  setStrategy,
+  setPortfolioMode,
   setEvalWeeks,
   refresh,
 } = useLotteryData()
@@ -33,26 +32,22 @@ const {
   clearTickets,
 } = useSimLedger(() => records.value)
 
-const mode = ref<'weekly' | 'mine'>('weekly')
+const viewMode = ref<'weekly' | 'mine'>('weekly')
 const unitPrice = ref<number>(2)
-const p3Prize = ref<number>(1040)
-const p4Prize = ref<number>(10000)
-const pace = ref<StakePace>('gentle_step')
+const odds2 = ref<number>(95)
+const odds3 = ref<number>(950)
+const odds4 = ref<number>(9500)
+const pace = ref<StakePace>('smart_tiered')
 const stopOnWeekProfit = ref<boolean>(true)
 const expandedWeek = ref<number | null>(null)
 
-watch(unitPrice, (u) => {
-  const def = defaultPrizesForUnit(Math.max(0.5, Number(u) || 2))
-  p3Prize.value = def.p3Prize
-  p4Prize.value = def.p4Prize
-})
-
 const weeklyReport = computed(() => {
   if (!historyEval.value) return null
-  return runWeeklyCycleSim(historyEval.value, {
+  return runWeeklyPyramidSim(historyEval.value, {
     unitPrice: Math.max(0.5, Number(unitPrice.value) || 2),
-    p3PrizePerUnit: Math.max(0, Number(p3Prize.value) || 1040),
-    p4PrizePerUnit: Math.max(0, Number(p4Prize.value) || 10000),
+    odds2: Math.max(1, Number(odds2.value) || 95),
+    odds3: Math.max(10, Number(odds3.value) || 950),
+    odds4: Math.max(100, Number(odds4.value) || 9500),
     pace: pace.value,
     stopOnWeekProfit: stopOnWeekProfit.value,
   })
@@ -61,7 +56,7 @@ const weeklyReport = computed(() => {
 const curveGeo = computed(() => {
   const pts = weeklyReport.value?.curvePoints ?? []
   if (pts.length === 0) {
-    return { poly: '', zeroY: 75, minVal: 0, maxVal: 0, dots: [] as Array<{ x: number; y: number; period: string; cumProfit: number; dayProfit: number }> }
+    return { poly: '', zeroY: 80, minVal: 0, maxVal: 0, dots: [] as Array<{ x: number; y: number; period: string; cumProfit: number; dayProfit: number }> }
   }
   const vals = pts.map((p) => p.cumProfit)
   const minVal = Math.min(0, ...vals)
@@ -97,8 +92,8 @@ const curveGeo = computed(() => {
   }
 })
 
-function toggleWeek(weekIdx: number) {
-  expandedWeek.value = expandedWeek.value === weekIdx ? null : weekIdx
+function toggleWeek(wk: number) {
+  expandedWeek.value = expandedWeek.value === wk ? null : wk
 }
 
 function money(v: number, sign = false): string {
@@ -119,12 +114,11 @@ function pct(r: number, sign = false): string {
 <template>
   <div class="page-scroll">
     <div class="page-inner">
-      <!-- 顶部切换 -->
       <section class="card head-bar">
         <div>
-          <h2>7天（一周）周期低成本盈利实测</h2>
+          <h2>二字定 + 三字定 + 四字定 · 7天周期盈利实测</h2>
           <p class="sub-desc">
-            严格按「每期 ≤30 组 + 7期为一周周期」核算真实历史账单；开启「周内盈利即止盈」可在中出后立即锁定当周利润、省去剩余天数成本。
+            严格按每期 ≤30 组回测真实历史开奖（无未来函数）：二字定负责周内高频回血止盈，三/四字定全程 1 倍最小成本平挂博爆发。
           </p>
         </div>
 
@@ -132,18 +126,18 @@ function pct(r: number, sign = false): string {
           <button
             type="button"
             class="mode-btn"
-            :class="{ 'is-on': mode === 'weekly' }"
-            @click="mode = 'weekly'"
+            :class="{ 'is-on': viewMode === 'weekly' }"
+            @click="viewMode = 'weekly'"
           >
-            7天周期历史实测
+            7天周期实测账单
           </button>
           <button
             type="button"
             class="mode-btn"
-            :class="{ 'is-on': mode === 'mine' }"
-            @click="mode = 'mine'"
+            :class="{ 'is-on': viewMode === 'mine' }"
+            @click="viewMode = 'mine'"
           >
-            我的记账单 ({{ settledTickets.length }})
+            我的模拟单 ({{ settledTickets.length }})
           </button>
         </div>
       </section>
@@ -153,32 +147,31 @@ function pct(r: number, sign = false): string {
         <button type="button" class="chip-btn" @click="refresh">重试</button>
       </div>
 
-      <!-- ==================== 模式 A：7天周期历史实测 ==================== -->
-      <template v-if="mode === 'weekly'">
-        <!-- 参数调节面板 -->
+      <!-- ==================== 7天周期实测 ==================== -->
+      <template v-if="viewMode === 'weekly'">
         <section class="card param-card">
           <div class="param-row">
             <div class="p-group">
-              <span class="p-lbl">方案模式</span>
+              <span class="p-lbl">2/3/4字定配比</span>
               <div class="pill-row">
                 <button
-                  v-for="k in ['hybrid_weekly', 'p3_wheel', 'p4_sniper'] as BudgetStrategy[]"
+                  v-for="k in ['pyramid_22_5_3', 'steady_24_4_2', 'dual_20_6_4'] as ComboPortfolioMode[]"
                   :key="k"
                   type="button"
                   class="chip-btn"
-                  :class="{ 'is-on': strategy === k }"
-                  @click="setStrategy(k)"
+                  :class="{ 'is-on': portfolioMode === k }"
+                  @click="setPortfolioMode(k)"
                 >
-                  {{ STRATEGY_METAS[k].name.split('（')[0] }}
+                  {{ PORTFOLIO_METAS[k].name.split('（')[0] }}
                 </button>
               </div>
             </div>
 
             <div class="p-group">
-              <span class="p-lbl">每期组数(≤30)</span>
+              <span class="p-lbl">每期总组数</span>
               <div class="pill-row">
                 <button
-                  v-for="n in [15, 20, 25, 30]"
+                  v-for="n in [20, 25, 30]"
                   :key="n"
                   type="button"
                   class="chip-btn"
@@ -191,7 +184,7 @@ function pct(r: number, sign = false): string {
             </div>
 
             <div class="p-group">
-              <span class="p-lbl">实测周期</span>
+              <span class="p-lbl">回测周数</span>
               <div class="pill-row">
                 <button
                   v-for="w in [8, 12, 20]"
@@ -207,9 +200,9 @@ function pct(r: number, sign = false): string {
             </div>
           </div>
 
-          <div class="param-row second-row">
+          <div class="param-row border-t">
             <div class="p-group">
-              <span class="p-lbl">7天资金节奏</span>
+              <span class="p-lbl">分层资金节奏</span>
               <div class="pill-row">
                 <button
                   v-for="sp in Object.values(STAKE_PACES)"
@@ -219,37 +212,40 @@ function pct(r: number, sign = false): string {
                   :class="{ 'is-on': pace === sp.id }"
                   @click="pace = sp.id"
                 >
-                  {{ sp.name }}
+                  {{ sp.name.split('（')[0] }}
                 </button>
               </div>
             </div>
 
             <label class="toggle-lbl">
               <input v-model="stopOnWeekProfit" type="checkbox" />
-              <span>周内盈利即止盈休战（省成本）</span>
+              <span>当周净利转正立即止盈休战（省去剩余天数成本）</span>
             </label>
           </div>
 
-          <div class="param-row third-row">
+          <div class="param-row border-t">
             <label class="num-field">
-              <span>单组金额(元)</span>
+              <span>单组基数(元)</span>
               <input v-model.number="unitPrice" type="number" min="0.5" step="0.5" class="field-input" />
             </label>
             <label class="num-field">
-              <span>排三单注奖(元)</span>
-              <input v-model.number="p3Prize" type="number" min="10" step="10" class="field-input" />
+              <span>二字定赔率(1:X)</span>
+              <input v-model.number="odds2" type="number" min="50" max="100" step="1" class="field-input" />
             </label>
             <label class="num-field">
-              <span>前四单注奖(元)</span>
-              <input v-model.number="p4Prize" type="number" min="100" step="100" class="field-input" />
+              <span>三字定赔率(1:X)</span>
+              <input v-model.number="odds3" type="number" min="500" max="1050" step="10" class="field-input" />
+            </label>
+            <label class="num-field">
+              <span>四字定赔率(1:X)</span>
+              <input v-model.number="odds4" type="number" min="5000" max="10500" step="100" class="field-input" />
             </label>
           </div>
         </section>
 
-        <div v-if="loading && !weeklyReport" class="loading-box">正在按 7 天周期滚动核算历史盈亏…</div>
+        <div v-if="loading && !weeklyReport" class="loading-box">正在按 7 天一周期核算二/三/四字定历史盈亏…</div>
 
         <template v-if="weeklyReport">
-          <!-- 4 张核心 KPI -->
           <section class="kpi-grid">
             <div class="kpi-card">
               <span class="kpi-lbl">总累计净盈亏</span>
@@ -260,7 +256,7 @@ function pct(r: number, sign = false): string {
                 {{ money(weeklyReport.netProfit, true) }}
               </strong>
               <span class="kpi-sub">
-                总回报率 <b :class="weeklyReport.roi >= 0 ? 'is-profit' : 'is-loss'">{{ pct(weeklyReport.roi, true) }}</b>
+                投资回报率 <b :class="weeklyReport.roi >= 0 ? 'is-profit' : 'is-loss'">{{ pct(weeklyReport.roi, true) }}</b>
               </span>
             </div>
 
@@ -269,29 +265,29 @@ function pct(r: number, sign = false): string {
               <strong class="kpi-val mono is-gold">
                 {{ weeklyReport.profitableWeeks }} / {{ weeklyReport.totalWeeks }} 周
               </strong>
-              <span class="kpi-sub">周盈利达成率 {{ pct(weeklyReport.weekWinRate) }}</span>
+              <span class="kpi-sub">周盈利达成率 <b>{{ pct(weeklyReport.weekWinRate) }}</b></span>
             </div>
 
             <div class="kpi-card">
               <span class="kpi-lbl">平均单周实际投入</span>
               <strong class="kpi-val mono is-cyan">{{ money(weeklyReport.avgWeekCost) }}</strong>
-              <span class="kpi-sub">单周最低仅花 {{ money(weeklyReport.minWeekCost) }}（止盈即停）</span>
+              <span class="kpi-sub">最快第1天止盈仅花 {{ money(weeklyReport.minWeekCost) }}</span>
             </div>
 
             <div class="kpi-card">
-              <span class="kpi-lbl">累计总投入 / 总奖金</span>
+              <span class="kpi-lbl">累计命中明细</span>
               <strong class="kpi-val mono small-val">
-                {{ money(weeklyReport.totalCost) }} / <em class="is-gold">{{ money(weeklyReport.totalPrize) }}</em>
+                二字 <em class="is-profit">{{ weeklyReport.hit2Total }}</em> · 三字 <em class="is-gold">{{ weeklyReport.hit3Total }}</em> · 四字 <em class="is-cyan">{{ weeklyReport.hit4Total }}</em>
               </strong>
-              <span class="kpi-sub">每期严格封顶 {{ weeklyReport.maxLines }} 组</span>
+              <span class="kpi-sub">总投入 {{ money(weeklyReport.totalCost) }} / 总奖金 {{ money(weeklyReport.totalPrize) }}</span>
             </div>
           </section>
 
-          <!-- 累计资金曲线 -->
+          <!-- 累计盈亏走势曲线 -->
           <section class="card">
             <div class="sec-head">
               <h3>累计净盈亏资金曲线（{{ weeklyReport.totalWeeks }} 周 = {{ weeklyReport.totalWeeks * 7 }} 期）</h3>
-              <span class="muted small">虚线为 0 元成本平衡线</span>
+              <span class="muted small">虚线为 0 元保本线，上方为净盈利</span>
             </div>
 
             <div class="curve-wrap">
@@ -316,7 +312,7 @@ function pct(r: number, sign = false): string {
                   :points="curveGeo.poly"
                   fill="none"
                   :stroke="weeklyReport.netProfit >= 0 ? '#3fb950' : '#f85149'"
-                  stroke-width="2.2"
+                  stroke-width="2.3"
                   stroke-linejoin="round"
                 />
 
@@ -344,10 +340,10 @@ function pct(r: number, sign = false): string {
             </div>
           </section>
 
-          <!-- 逐周（7天一周期）账单列表 -->
+          <!-- 逐周盈亏账单 -->
           <section class="card">
             <div class="sec-head">
-              <h3>逐周（每 7 期）实战盈亏账单（点击任意一周展开 7 天每日明细）</h3>
+              <h3>逐周（每 7 期）实战账单（点击任意一周展开 7 天每日命中与倍数明细）</h3>
             </div>
 
             <div class="week-list">
@@ -363,11 +359,12 @@ function pct(r: number, sign = false): string {
                     <small class="muted">{{ wk.startPeriod }} ~ {{ wk.endPeriod }}</small>
                   </div>
 
-                  <div class="wk-pace">
+                  <div>
                     <span v-if="wk.stoppedEarlyOnDay" class="stop-pill">
-                      第 {{ wk.stoppedEarlyOnDay }} 天命中止盈（省 {{ 7 - wk.stoppedEarlyOnDay }} 天成本）
+                      第 {{ wk.stoppedEarlyOnDay }} 天命中二字定止盈（休战省 {{ 7 - wk.stoppedEarlyOnDay }} 天）
                     </span>
-                    <span v-else class="muted small">打满 7 天</span>
+                    <span v-else-if="wk.profitable" class="stop-pill">第 7 天命中止盈</span>
+                    <span v-else class="muted small">本周 7 天未触及止盈</span>
                   </div>
 
                   <div class="wk-nums mono">
@@ -390,9 +387,9 @@ function pct(r: number, sign = false): string {
                         <th>周进度</th>
                         <th>期号</th>
                         <th>开奖前四</th>
-                        <th>组数×倍数</th>
+                        <th>分层打法（≤30组）</th>
                         <th>当日成本</th>
-                        <th>当日奖金</th>
+                        <th>中奖详情</th>
                         <th>本周累计盈亏</th>
                       </tr>
                     </thead>
@@ -400,20 +397,22 @@ function pct(r: number, sign = false): string {
                       <tr
                         v-for="d in wk.days"
                         :key="d.period"
-                        :class="{ 'is-rest': d.skippedByTakeProfit, 'is-hit': d.hitP3 || d.hitP4 }"
+                        :class="{ 'is-rest': d.skippedByTakeProfit, 'is-hit': d.prize > 0 }"
                       >
                         <td>第{{ d.dayIndex }}天</td>
                         <td>{{ d.period }}</td>
-                        <td>{{ d.actual4 }}</td>
+                        <td class="is-gold">{{ d.actual4Str }}</td>
                         <td>
-                          <template v-if="d.skippedByTakeProfit">已止盈休战</template>
-                          <template v-else>{{ d.totalLines }}组 × {{ d.multiplier }}倍</template>
+                          <template v-if="d.skippedByTakeProfit">已盈利止盈休战</template>
+                          <template v-else>
+                            二字{{ d.n2 }}组×{{ d.m2 }}倍 + 三字{{ d.n3 }}组×1倍 + 四字{{ d.n4 }}组×1倍
+                          </template>
                         </td>
                         <td>{{ d.skippedByTakeProfit ? '¥0' : money(d.cost) }}</td>
-                        <td :class="{ 'is-gold': d.prize > 0 }">
+                        <td>
                           <template v-if="d.prize > 0">
-                            {{ money(d.prize) }}
-                            <small>({{ d.hitP4 ? '中前四!' : '中排三' }})</small>
+                            <b class="is-profit">{{ money(d.prize) }}</b>
+                            <small class="matched-codes">({{ d.matchedCodes5.join(' ') }})</small>
                           </template>
                           <template v-else>—</template>
                         </td>
@@ -430,7 +429,7 @@ function pct(r: number, sign = false): string {
         </template>
       </template>
 
-      <!-- ==================== 模式 B：我的手动记账单 ==================== -->
+      <!-- ==================== 我的手动记账单 ==================== -->
       <template v-else>
         <section class="kpi-grid">
           <div class="kpi-card">
@@ -438,7 +437,7 @@ function pct(r: number, sign = false): string {
             <strong class="kpi-val mono" :class="mySummary.netProfit >= 0 ? 'is-profit' : 'is-loss'">
               {{ money(mySummary.netProfit, true) }}
             </strong>
-            <span class="kpi-sub">已结算 {{ mySummary.settledCount }} 期 · 待开奖 {{ mySummary.pendingCount }} 期</span>
+            <span class="kpi-sub">已结算 {{ mySummary.settledCount }} 单 · 待开奖 {{ mySummary.pendingCount }} 单</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-lbl">累计投入成本</span>
@@ -448,25 +447,25 @@ function pct(r: number, sign = false): string {
           <div class="kpi-card">
             <span class="kpi-lbl">累计中奖金额</span>
             <strong class="kpi-val mono is-gold">{{ money(mySummary.totalPrize) }}</strong>
-            <span class="kpi-sub">命中 {{ mySummary.winCount }} 单</span>
+            <span class="kpi-sub">中奖 {{ mySummary.winCount }} 单</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-lbl">已结算回报率</span>
             <strong class="kpi-val mono is-cyan">{{ pct(mySummary.roi, true) }}</strong>
-            <span class="kpi-sub">数据保存在当前浏览器</span>
+            <span class="kpi-sub">本地浏览器自动持久化</span>
           </div>
         </section>
 
         <section class="card">
           <div class="sec-head">
-            <h3>我的 ≤30 组模拟打码记录</h3>
+            <h3>我的二/三/四字定模拟单</h3>
             <button v-if="settledTickets.length > 0" type="button" class="chip-btn" @click="clearTickets">
               清空记录
             </button>
           </div>
 
           <div v-if="settledTickets.length === 0" class="empty-box">
-            暂无记录。在「今日≤30组」页面点击「记入模拟打码单」，开奖后这里会自动核对排三与前四中奖盈亏。
+            还没有记录。在「今日≤30组」页面点击「记入今日模拟打码」，开奖后这里会自动按二/三/四字定赔率结算盈亏。
           </div>
 
           <div v-else class="ticket-list">
@@ -474,7 +473,7 @@ function pct(r: number, sign = false): string {
               <div class="t-head">
                 <div>
                   <strong class="mono">第 {{ t.targetPeriod }} 期</strong>
-                  <span class="t-strat">{{ t.strategyName }}</span>
+                  <span class="t-strat">{{ t.modeName }}</span>
                   <small class="muted">{{ t.createdAt }}</small>
                 </div>
                 <div class="t-right">
@@ -489,21 +488,19 @@ function pct(r: number, sign = false): string {
               </div>
 
               <div class="t-codes mono">
-                <div v-if="t.p3Codes.length > 0">
-                  <span class="is-gold">排三({{ t.p3Codes.length }}组)：</span>{{ t.p3Codes.join(' ') }}
-                </div>
-                <div v-if="t.p4Codes.length > 0">
-                  <span class="is-cyan">前四({{ t.p4Codes.length }}组)：</span>{{ t.p4Codes.join(' ') }}
-                </div>
-                <div v-if="t.actual4" class="muted">
-                  实际开奖前四位：<b>{{ t.actual4 }}</b>
+                号码({{ t.totalLines }}组)：{{ t.lines.map((l) => l.code5).join(' ') }}
+                <div v-if="t.actual4Str" class="muted">
+                  开奖前四：<b>{{ t.actual4Str }}</b>
+                  <span v-if="t.matchedCodes5.length > 0" class="is-profit">
+                    · 命中：{{ t.matchedCodes5.join(' ') }}
+                  </span>
                 </div>
               </div>
 
               <div class="t-foot mono">
-                <span>共 {{ t.totalLines }} 组 × ¥{{ t.unitPrice }} = 成本 {{ money(t.cost) }}</span>
+                <span>本期投入 {{ money(t.cost) }}</span>
                 <span v-if="t.status !== 'pending'">
-                  奖金 {{ money(t.prize) }} · 盈亏
+                  中奖 {{ money(t.prize) }} · 盈亏
                   <b :class="t.profit >= 0 ? 'is-profit' : 'is-loss'">{{ money(t.profit, true) }}</b>
                 </span>
               </div>
@@ -592,8 +589,7 @@ function pct(r: number, sign = false): string {
   gap: 14px;
 }
 
-.second-row,
-.third-row {
+.border-t {
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
 }
@@ -622,8 +618,8 @@ function pct(r: number, sign = false): string {
   gap: 6px;
   font-size: 12px;
   color: var(--success);
-  cursor: pointer;
   font-weight: 600;
+  cursor: pointer;
 }
 
 .num-field {
@@ -635,7 +631,7 @@ function pct(r: number, sign = false): string {
 }
 
 .num-field input {
-  width: 88px;
+  width: 82px;
   padding: 5px 8px;
   font-size: 13px;
 }
@@ -664,11 +660,9 @@ function pct(r: number, sign = false): string {
 .kpi-val {
   font-size: 21px;
 }
-
 .kpi-val.small-val {
   font-size: 16px;
 }
-
 .kpi-val em {
   font-style: normal;
 }
@@ -738,13 +732,9 @@ function pct(r: number, sign = false): string {
   text-align: left;
   padding: 11px 14px;
   display: grid;
-  grid-template-columns: 150px 1fr 200px 110px;
+  grid-template-columns: 145px 1fr 205px 110px;
   align-items: center;
   gap: 10px;
-}
-
-.week-summary:hover {
-  background: rgba(255, 255, 255, 0.02);
 }
 
 .wk-title,
@@ -753,7 +743,6 @@ function pct(r: number, sign = false): string {
   flex-direction: column;
   gap: 2px;
 }
-
 .wk-profit {
   align-items: flex-end;
 }
@@ -801,9 +790,13 @@ function pct(r: number, sign = false): string {
 .day-table tr.is-rest {
   opacity: 0.45;
 }
-
 .day-table tr.is-hit {
   background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+
+.matched-codes {
+  margin-left: 6px;
+  color: var(--accent);
 }
 
 .ticket-list {

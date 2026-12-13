@@ -3,141 +3,123 @@ import type { PlwRecord } from '@/api/history'
 export const FOUR_POSITIONS = ['万', '千', '百', '十'] as const
 export type FourPositionLabel = (typeof FOUR_POSITIONS)[number]
 
-/** 三种严格 <= 30 组的低成本方案模式 */
-export type BudgetStrategy = 'hybrid_weekly' | 'p3_wheel' | 'p4_sniper'
+/**
+ * 三种 二字定 + 三字定 + 四字定 组合配比模式（总组数严格 <= 30 组）
+ */
+export type ComboPortfolioMode = 'pyramid_22_5_3' | 'steady_24_4_2' | 'dual_20_6_4'
 
-export interface StrategyMeta {
-  id: BudgetStrategy
+export interface PortfolioMeta {
+  id: ComboPortfolioMode
   name: string
   badge: string
+  ratioText: string
   summary: string
 }
 
-export const STRATEGY_METAS: Record<BudgetStrategy, StrategyMeta> = {
-  hybrid_weekly: {
-    id: 'hybrid_weekly',
-    name: '周盈稳健（排三回血 + 前四冲奖）',
-    badge: '推荐 · 易周盈',
-    summary: '把 ≤30 组拆成「60% 排三直选防守 + 40% 前四直选冲奖」：7天内中1次排三即覆盖整周成本并盈利，同时保留万元大奖机会。',
+export const PORTFOLIO_METAS: Record<ComboPortfolioMode, PortfolioMeta> = {
+  pyramid_22_5_3: {
+    id: 'pyramid_22_5_3',
+    name: '黄金金字塔（22组二字定 + 5组三字定 + 3组四字定）',
+    badge: '实测最稳 · 推荐',
+    ratioText: '22二字 + 5三字 + 3四字 = 30组',
+    summary:
+      '第一步锁定前三位中最稳的 1 个二字定位铺 22 组互斥回血保底（单期覆盖22%），同步挂 5 组三字定（万千百X）+ 第二步定第四位挂 3 组四字定（万千百十X）。二字定负责周内稳步止盈，三/四字定全程1倍最小成本顺带博连环大奖。',
   },
-  p3_wheel: {
-    id: 'p3_wheel',
-    name: '高命中周回血（纯前三位旋转缩水）',
-    badge: '最高命中率',
-    summary: '≤30 组全部集中打前三位（排列三直选），利用旋转覆盖分散铺开，7天内命中1次拿 1040 元即可止盈收工。',
+  steady_24_4_2: {
+    id: 'steady_24_4_2',
+    name: '重仓二字保底（24组二字定 + 4组三字定 + 2组四字定）',
+    badge: '高周胜率',
+    ratioText: '24二字 + 4三字 + 2四字 = 30组',
+    summary:
+      '把 80% 组数（24组）集中在单一定位二字定上，追求 7 天周期内最高回血触发率，保留 4 组三字定与 2 组四字定挂底冲奖。',
   },
-  p4_sniper: {
-    id: 'p4_sniper',
-    name: '小成本博万元（纯前四位两步缩水）',
-    badge: '以小博大',
-    summary: '先缩水锁定核心前三位，再按每组配 2 个高关联第四位，严格控制在 ≤30 组前四直选，单次命中奖金 10000 元。',
+  dual_20_6_4: {
+    id: 'dual_20_6_4',
+    name: '前后双核联动（20组双定位二字 + 6组三字 + 4组四字）',
+    badge: '多奖同中',
+    ratioText: '前二10 + 后二10 + 6三字 + 4四字 = 30组',
+    summary:
+      '前二（万千XXX 10组）+ 后二（XX百十X 10组）双核并行，配 6 组三字定与 4 组四字定；一旦前后同时命中可直接拿双份二字定并连环串中三/四字定。',
   },
 }
 
-/** 单个位置 0~9 综合评分与定胆/杀号 */
-export interface PositionScoreInfo {
+/** 单位置 0~9 概率评分信息 */
+export interface PositionDetail {
   posIndex: number
   label: FourPositionLabel
-  /** 全部 0~9 按概率降序 */
   ranked: Array<{
     digit: number
     prob: number
     score: number
-    currentOmit: number
-    recentCount: number
-    road: 0 | 1 | 2
-    tag: '热胆' | '回补' | '斜连/转移' | '温号' | '杀号候选'
+    omit: number
+    cnt45: number
+    tag: '欠出回补' | '黄金遗漏' | '转移强' | '常态'
   }>
-  /** 核心胆码（Top 4） */
-  corePicks: number[]
-  /** 建议杀码（末尾 2 个极冷/低转移死码） */
-  killDigits: number[]
+  topDigits: number[]
 }
 
-/** 单注缩水输出条目（前三位或前四位） */
-export interface ShrunkLine {
-  /** 'p3' = 前三位直选(3位), 'p4' = 前四位直选(4位) */
-  kind: 'p3' | 'p4'
-  code: string
-  stage1Code: string
-  fourthDigit: number | null
+/** 单条定位打码注单（支持 4位 XX 格式 与 5位排五快译 XXX 格式） */
+export interface PositionedBetLine {
+  /** 2 = 二字定, 3 = 三字定, 4 = 四字定 */
+  tier: 2 | 3 | 4
+  /** 4位展示格式，如 38XX / 385X / 3852 */
+  code4: string
+  /** 5位排五打码盘标准快译格式，如 38XXX / 385XX / 3852X */
+  code5: string
+  /** 定位位置说明，如 "万千定" / "万千百定" / "前四定" */
+  posLabel: string
+  /** 4个位置的数字或 null（null 表示 X 不定位） */
+  pattern: readonly [number | null, number | null, number | null, number | null]
   score: number
-  sum: number
-  span: number
-  ac: number
-  roadPattern: string
 }
 
-/** 七维缩水过滤漏斗统计 */
-export interface ShrinkFunnel {
-  rawTotal: number
-  afterKillAndFilter: number
-  stage1CoreCount: number
-  finalTotalLines: number
-  p3LineCount: number
-  p4LineCount: number
-  sumRange3: readonly [number, number]
-  spanRange3: readonly [number, number]
-  hotRoads3: string[]
-  acMin3: number
-}
-
-/** 一次完整 <=30 组两阶段缩水预测结果 */
-export interface LowCostPrediction {
+/** 一次完整 <=30 组 2-3-4字定预测输出 */
+export interface PyramidPrediction {
   targetPeriod: string
   sampleSize: number
-  /** 严格每期组数上限 (10 ~ 30) */
   maxLines: number
-  strategy: BudgetStrategy
-  positions: readonly [PositionScoreInfo, PositionScoreInfo, PositionScoreInfo, PositionScoreInfo]
-  /** 第一步：旋转缩水后的排列三前三位核心池 */
-  stage1Pool: ShrunkLine[]
-  /** 第二步：针对前三位配出的前四位直选池 */
-  stage2Pool: ShrunkLine[]
-  /** 最终严格 <= maxLines (<=30) 的实际出单列表 */
-  activeLines: ShrunkLine[]
-  funnel: ShrinkFunnel
+  mode: ComboPortfolioMode
+  /** 第一步选出的主攻二字定位对（如 [0,1] = 万千定） */
+  focusPair: readonly [number, number]
+  focusPairLabel: string
+  positions: readonly [PositionDetail, PositionDetail, PositionDetail, PositionDetail]
+  lines2: PositionedBetLine[]
+  lines3: PositionedBetLine[]
+  lines4: PositionedBetLine[]
+  /** 合并全部注单（严格 <= maxLines <= 30） */
+  allLines: PositionedBetLine[]
 }
 
-/** 单期历史对比项 */
-export interface HistoryEvalRow {
+/** 单期历史核对结果 */
+export interface PyramidHistoryRow {
   period: string
   day: string
-  actual3: string
-  actual4: string
+  actualDigits4: readonly [number, number, number, number]
   actual5th: number
-  prediction: LowCostPrediction
-  /** 各位杀号是否成功（没杀到开奖号即为杀对） */
-  killSuccess: readonly [boolean, boolean, boolean, boolean]
-  /** 各位核心胆码是否命中 */
-  coreHits: readonly [boolean, boolean, boolean, boolean]
-  /** 本期实际出单中的排三是否命中 */
-  hitP3InActive: boolean
-  /** 本期实际出单中的前四是否命中 */
-  hitP4InActive: boolean
-  /** 纯排三缩水池（Top maxLines）是否命中 */
-  hitP3Pool: boolean
-  /** 纯前四缩水池（Top maxLines）是否命中 */
-  hitP4Pool: boolean
+  actual4Str: string
+  prediction: PyramidPrediction
+  hit2Count: number
+  hit3Count: number
+  hit4Count: number
+  matchedCodes5: string[]
 }
 
-export interface HistoryEvalSummary {
+export interface PyramidHistorySummary {
   total: number
   maxLines: number
-  strategy: BudgetStrategy
-  killAccuracy: readonly [number, number, number, number]
-  p3ActiveHits: number
-  p4ActiveHits: number
-  p3PoolHits: number
-  p4PoolHits: number
-  /** 任一命中（排三或前四）期数 */
-  anyWinCount: number
-  rowsNewestFirst: HistoryEvalRow[]
+  mode: ComboPortfolioMode
+  periodsWithHit2: number
+  periodsWithHit3: number
+  periodsWithHit4: number
+  totalHit2Bets: number
+  totalHit3Bets: number
+  totalHit4Bets: number
+  rowsNewestFirst: PyramidHistoryRow[]
 }
 
 const EPS = 1e-9
 
-function normalize(arr: number[]): number[] {
+function norm(arr: number[]): number[] {
   let s = 0
   for (let i = 0; i < arr.length; i += 1) s += Math.max(0, arr[i])
   if (s <= EPS) return arr.map(() => 1 / arr.length)
@@ -149,656 +131,504 @@ function nextPeriodString(period: string): string {
   return String(BigInt(period) + 1n)
 }
 
-/** 计算一组数字的 AC 值（数字复杂度） */
-export function calcAC(digits: readonly number[]): number {
-  const diffs = new Set<number>()
-  for (let i = 0; i < digits.length; i += 1) {
-    for (let j = i + 1; j < digits.length; j += 1) {
-      diffs.add(Math.abs(digits[i] - digits[j]))
-    }
+function formatPattern(pattern: readonly [number | null, number | null, number | null, number | null]) {
+  const code4 = pattern.map((v) => (v === null ? 'X' : String(v))).join('')
+  const code5 = `${code4}X`
+  const names: string[] = []
+  for (let i = 0; i < 4; i += 1) {
+    if (pattern[i] !== null) names.push(FOUR_POSITIONS[i])
   }
-  return Math.max(0, diffs.size - (digits.length - 1))
+  return {
+    code4,
+    code5,
+    posLabel: `${names.join('')}定`,
+  }
 }
 
 /**
- * 单位置六维概率建模：
- * 1. EWMA 指数衰减冷温热
- * 2. 遗漏周期回补曲线（钟形回补：在平均遗漏 7~16 期区间达到峰值，超过 26 期极冷降权防死追冷码）
- * 3. 一阶马尔可夫转移 P(d | prev1)
- * 4. 二阶马尔可夫转移 P(d | prev2, prev1)
- * 5. 斜连码 / 邻重码信号（如前两期 3->4，则本期 5 或 2 斜连增权）
- * 6. 012 路短周期均衡回补
+ * 因果单位置四因子模型（无未来函数）：
+ * 1. 45期中期欠出均值回归（Deficit Mean-Reversion）
+ * 2. 遗漏回补曲线（5~20期黄金回补增权）
+ * 3. 同位一阶马尔可夫转移 P(X_t | X_{t-1})
+ * 4. 跨位联动转移（上期万千百十对下期当前位的跟随转移）
  */
-function scoreSinglePosition(series: number[], posIndex: number): PositionScoreInfo {
-  const n = series.length
-  const heatRaw = new Array<number>(10).fill(0)
-  const recentCount = new Array<number>(10).fill(0)
-  const currentOmit = new Array<number>(10).fill(0)
+function scorePosSubModels(train: PlwRecord[], pos: number) {
+  const n = train.length
+  const s = train.map((r) => r.digits[pos])
 
-  // 1. EWMA 近期热度
-  let w = 1
-  const heatWin = Math.min(n, 120)
-  for (let i = n - 1; i >= n - heatWin; i -= 1) {
-    heatRaw[series[i]] += w
-    w *= 0.94
-  }
-  const win30 = Math.min(n, 30)
-  for (let i = n - win30; i < n; i += 1) {
-    recentCount[series[i]] += 1
-  }
+  const win45 = Math.min(n, 45)
+  const cnt45 = new Array<number>(10).fill(0)
+  for (let i = n - win45; i < n; i += 1) cnt45[s[i]] += 1
+  const expected45 = win45 / 10
+  const deficit = norm(cnt45.map((c) => Math.max(0.4, expected45 * 1.65 - c + 1.5)))
 
-  // 2. 遗漏周期钟形回补（避免无脑死追 30+ 期极冷死号，重点抓温热回补 4~18 期）
-  const seen = new Array<boolean>(10).fill(false)
+  const omit = new Array<number>(10).fill(n)
   for (let i = n - 1; i >= 0; i -= 1) {
-    const d = series[i]
-    if (!seen[d]) {
-      seen[d] = true
-      currentOmit[d] = n - 1 - i
-    }
+    if (omit[s[i]] === n) omit[s[i]] = n - 1 - i
   }
-  for (let d = 0; d < 10; d += 1) {
-    if (!seen[d]) currentOmit[d] = n
-  }
-  const omitRaw = currentOmit.map((o) => {
-    if (o <= 2) return 0.95 // 刚出过的重号/隔期号在排三排五非常高频
-    if (o <= 15) return 1.0 + 0.35 * Math.sin(((o - 2) / 13) * Math.PI)
-    if (o <= 24) return 0.92
-    return 0.58 // 超长极冷号适当降权作为杀码候选
-  })
-
-  // 3 & 4. 一阶 + 二阶马尔可夫转移
-  const prev1 = n >= 1 ? series[n - 1] : 0
-  const prev2 = n >= 2 ? series[n - 2] : 0
-  const m1 = new Array<number>(10).fill(0.5)
-  const m2 = new Array<number>(10).fill(0.35)
-
-  for (let i = 1; i < n; i += 1) {
-    const boost = i >= n - 60 ? 1.35 : 1.0
-    if (series[i - 1] === prev1) {
-      m1[series[i]] += boost
-    }
-    if (i >= 2 && series[i - 2] === prev2 && series[i - 1] === prev1) {
-      m2[series[i]] += boost * 1.6
-    }
-  }
-
-  // 5. 斜连码 / 邻号 / 重号走势特征
-  const trendRaw = new Array<number>(10).fill(0.08)
-  if (n >= 1) {
-    trendRaw[prev1] += 0.12 // 重号
-    trendRaw[(prev1 + 1) % 10] += 0.13 // 右邻
-    trendRaw[(prev1 + 9) % 10] += 0.13 // 左邻
-  }
-  if (n >= 2) {
-    const step = prev1 - prev2
-    if (step === 1 || step === -1) {
-      const diag = prev1 + step
-      if (diag >= 0 && diag <= 9) trendRaw[diag] += 0.22 // 标准三连斜连码（如 3->4->5）
-    }
-    if (prev1 === prev2) {
-      // 前两期重号后分叉邻号
-      trendRaw[(prev1 + 1) % 10] += 0.08
-      trendRaw[(prev1 + 9) % 10] += 0.08
-    }
-  }
-
-  // 6. 012 路近 12 期缺路回补
-  const roadCounts = [0.5, 0.5, 0.5]
-  const win12 = Math.min(n, 12)
-  for (let i = n - win12; i < n; i += 1) {
-    roadCounts[series[i] % 3] += 1
-  }
-  // 0路有4个号(40%)，1路2路各3个号(30%)，计算期望比值做温和纠偏
-  const expectedRoad = [0.4, 0.3, 0.3]
-  const totalR = roadCounts[0] + roadCounts[1] + roadCounts[2]
-  const roadBoost = [0, 1, 2].map((r) => {
-    const actualShare = roadCounts[r] / totalR
-    return Math.max(0.75, Math.min(1.3, expectedRoad[r] / Math.max(0.08, actualShare)))
-  })
-  const roadRaw = Array.from({ length: 10 }, (_, d) => roadBoost[d % 3])
-
-  const pHeat = normalize(heatRaw)
-  const pOmit = normalize(omitRaw)
-  const pM1 = normalize(m1)
-  const pM2 = normalize(m2)
-  const pTrend = normalize(trendRaw)
-  const pRoad = normalize(roadRaw)
-
-  const combined = Array.from(
-    { length: 10 },
-    (_, d) =>
-      0.27 * pHeat[d] +
-      0.20 * pOmit[d] +
-      0.19 * pM1[d] +
-      0.11 * pM2[d] +
-      0.14 * pTrend[d] +
-      0.09 * pRoad[d],
+  const pOmit = norm(
+    omit.map((o) => {
+      if (o === 0) return 0.9
+      if (o <= 4) return 0.95 + o * 0.05
+      if (o <= 20) return 1.15 + (o - 4) * 0.045
+      return 1.6
+    }),
   )
-  const probs = normalize(combined)
+
+  const last = n > 0 ? s[n - 1] : 0
+  const trans = new Array<number>(10).fill(1.0)
+  for (let i = 1; i < n; i += 1) {
+    if (s[i - 1] === last) trans[s[i]] += 1.0
+  }
+  const pTrans = norm(trans)
+
+  const prev4 = n > 0 ? train[n - 1].digits : [0, 0, 0, 0, 0]
+  const cross = new Array<number>(10).fill(1.0)
+  for (let i = 1; i < n; i += 1) {
+    const p4 = train[i - 1].digits
+    for (let q = 0; q < 4; q += 1) {
+      if (p4[q] === prev4[q]) cross[train[i].digits[pos]] += 0.35
+    }
+  }
+  const pCross = norm(cross)
+
+  return { deficit, pOmit, pTrans, pCross, omit, cnt45 }
+}
+
+/** 过去 25 期因果滚动自适应融合权重 */
+function computeCausalPosDetail(train: PlwRecord[], pos: number): PositionDetail {
+  const base = scorePosSubModels(train, pos)
+  let weights = [0.34, 0.30, 0.20, 0.16]
+
+  if (train.length >= 60) {
+    const scores = [0.1, 0.1, 0.1, 0.1]
+    for (let k = train.length - 25; k < train.length; k += 1) {
+      const sub = scorePosSubModels(train.slice(0, k), pos)
+      const act = train[k].digits[pos]
+      scores[0] += sub.deficit[act]
+      scores[1] += sub.pOmit[act]
+      scores[2] += sub.pTrans[act]
+      scores[3] += sub.pCross[act]
+    }
+    weights = norm(scores)
+  }
+
+  const probs = norm(
+    Array.from(
+      { length: 10 },
+      (_, d) =>
+        weights[0] * base.deficit[d] +
+        weights[1] * base.pOmit[d] +
+        weights[2] * base.pTrans[d] +
+        weights[3] * base.pCross[d],
+    ),
+  )
   const maxP = Math.max(...probs, EPS)
 
-  const ranked: PositionScoreInfo['ranked'] = Array.from({ length: 10 }, (_, d) => {
-    const score = Math.round((probs[d] / maxP) * 100)
-    let tag: PositionScoreInfo['ranked'][number]['tag'] = '温号'
-    if (pTrend[d] >= 0.16) tag = '斜连/转移'
-    else if (pHeat[d] >= 0.125) tag = '热胆'
-    else if (currentOmit[d] >= 7 && currentOmit[d] <= 18) tag = '回补'
+  const ranked: PositionDetail['ranked'] = Array.from({ length: 10 }, (_, d) => {
+    let tag: PositionDetail['ranked'][number]['tag'] = '常态'
+    if (base.cnt45[d] <= 3) tag = '欠出回补'
+    else if (base.omit[d] >= 6 && base.omit[d] <= 20) tag = '黄金遗漏'
+    else if (base.pTrans[d] >= 0.125) tag = '转移强'
 
     return {
       digit: d,
       prob: probs[d],
-      score,
-      currentOmit: currentOmit[d],
-      recentCount: recentCount[d],
-      road: (d % 3) as 0 | 1 | 2,
+      score: Math.round((probs[d] / maxP) * 100),
+      omit: base.omit[d],
+      cnt45: base.cnt45[d],
       tag,
     }
   }).sort((a, b) => b.prob - a.prob || a.digit - b.digit)
 
-  // 末尾 2 个标记为杀号候选
-  ranked[8].tag = '杀号候选'
-  ranked[9].tag = '杀号候选'
-
   return {
-    posIndex,
-    label: FOUR_POSITIONS[posIndex],
+    posIndex: pos,
+    label: FOUR_POSITIONS[pos],
     ranked,
-    corePicks: ranked.slice(0, 4).map((x) => x.digit),
-    killDigits: [ranked[8].digit, ranked[9].digit],
+    topDigits: ranked.slice(0, 5).map((x) => x.digit),
   }
 }
 
-/** 统计前三位形态分布与容错过滤区间 */
-function analyzeStage1Filters(chronological: PlwRecord[]) {
-  const sumCounts = new Array<number>(28).fill(0.4)
-  const spanCounts = new Array<number>(10).fill(0.5)
-  const roadPatternCounts = new Map<string, number>()
-
-  const recent = chronological.slice(-160)
-  for (let i = 0; i < recent.length; i += 1) {
-    const [w, q, b] = recent[i].digits
-    const boost = i >= recent.length - 40 ? 1.3 : 1.0
-    sumCounts[w + q + b] += boost
-    spanCounts[Math.max(w, q, b) - Math.min(w, q, b)] += boost
-    const rp = `${w % 3}${q % 3}${b % 3}`
-    roadPatternCounts.set(rp, (roadPatternCounts.get(rp) ?? 0.3) + boost)
+/** 对指定二字定位对 (i, j) 的 100 组号码 (00~99) 进行联合打分排序 */
+function rankTwoPosCombos(
+  subTrain: PlwRecord[],
+  probsByPos: number[][],
+  i: number,
+  j: number,
+  pByBai?: number[][],
+) {
+  const m = subTrain.length
+  const win50 = Math.min(m, 50)
+  const pairCnt: number[][] = Array.from({ length: 10 }, () => new Array<number>(10).fill(0))
+  for (let k = m - win50; k < m; k += 1) {
+    pairCnt[subTrain[k].digits[i]][subTrain[k].digits[j]] += 1
   }
 
-  const sumProb = normalize(sumCounts)
-  const spanProb = normalize(spanCounts)
-
-  // 取覆盖约 80% 概率质量的最优和值区间（宽 13，通常为 7~19 或 8~20）
-  let bestSumStart = 7
-  let bestMass = -1
-  for (let start = 5; start <= 12; start += 1) {
-    let mass = 0
-    for (let s = start; s <= start + 12; s += 1) mass += sumProb[s]
-    if (mass > bestMass) {
-      bestMass = mass
-      bestSumStart = start
+  const list: Array<{ i: number; j: number; a: number; b: number; rawScore: number }> = []
+  for (let a = 0; a < 10; a += 1) {
+    for (let b = 0; b < 10; b += 1) {
+      const pSecond =
+        i === 2 && j === 3 && pByBai
+          ? 0.7 * probsByPos[3][b] + 0.3 * pByBai[a][b]
+          : probsByPos[j][b]
+      const dueBoost = pairCnt[a][b] === 0 ? 1.12 : pairCnt[a][b] >= 2 ? 0.88 : 1.0
+      list.push({
+        i,
+        j,
+        a,
+        b,
+        rawScore: probsByPos[i][a] * pSecond * dueBoost,
+      })
     }
   }
-  const sumRange3: readonly [number, number] = [bestSumStart, bestSumStart + 12]
-  const spanRange3: readonly [number, number] = [2, 8]
-
-  const sortedRoads = [...roadPatternCounts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 14)
-    .map((e) => e[0])
-
-  // 检查上一期是否刚开过全奇/全偶/全大/全小，避免连续死追同一极端
-  const last = chronological.at(-1)
-  let lastExtremeOdd = -1
-  let lastExtremeBig = -1
-  if (last) {
-    const [w, q, b] = last.digits
-    const odd = (w % 2) + (q % 2) + (b % 2)
-    const big = (w >= 5 ? 1 : 0) + (q >= 5 ? 1 : 0) + (b >= 5 ? 1 : 0)
-    if (odd === 0 || odd === 3) lastExtremeOdd = odd
-    if (big === 0 || big === 3) lastExtremeBig = big
-  }
-
-  return {
-    sumProb,
-    spanProb,
-    sumRange3,
-    spanRange3,
-    hotRoads3: sortedRoads,
-    lastExtremeOdd,
-    lastExtremeBig,
-  }
-}
-
-/** 第二步：前三位 -> 第四位（十位）条件概率引擎 */
-function buildFourthConditionals(chronological: PlwRecord[]) {
-  const byBai: number[][] = Array.from({ length: 10 }, () => new Array<number>(10).fill(0.45))
-  const bySumTail: number[][] = Array.from({ length: 10 }, () => new Array<number>(10).fill(0.45))
-  const bySpan: number[][] = Array.from({ length: 10 }, () => new Array<number>(10).fill(0.45))
-  const byDiff = new Array<number>(10).fill(0.5)
-
-  for (let i = 0; i < chronological.length; i += 1) {
-    const [w, q, b, s] = chronological[i].digits
-    const boost = i >= chronological.length - 60 ? 1.35 : 1.0
-    const sumTail = (w + q + b) % 10
-    const span3 = Math.max(w, q, b) - Math.min(w, q, b)
-    byBai[b][s] += boost
-    bySumTail[sumTail][s] += boost
-    bySpan[span3][s] += boost
-    byDiff[(s - b + 10) % 10] += boost
-  }
-
-  const pBai = byBai.map(normalize)
-  const pTail = bySumTail.map(normalize)
-  const pSpan = bySpan.map(normalize)
-  const pDiff = normalize(byDiff)
-
-  return function scoreFourthGivenTriple(
-    w: number,
-    q: number,
-    b: number,
-    selfProb4: number[],
-    killSet4: Set<number>,
-  ): Array<{ digit: number; prob: number; ac4: number }> {
-    const tail = (w + q + b) % 10
-    const sp = Math.max(w, q, b) - Math.min(w, q, b)
-    const raw = new Array<number>(10)
-
-    for (let d4 = 0; d4 < 10; d4 += 1) {
-      const cond =
-        0.34 * pBai[b][d4] +
-        0.28 * pTail[tail][d4] +
-        0.20 * pSpan[sp][d4] +
-        0.18 * pDiff[(d4 - b + 10) % 10]
-      let fused = 0.54 * selfProb4[d4] + 0.46 * cond
-
-      // 四位 AC 复杂度修正：剔除四同/低复杂度废号
-      const ac4 = calcAC([w, q, b, d4])
-      if (ac4 <= 1) fused *= 0.35
-      if (killSet4.has(d4)) fused *= 0.52
-
-      raw[d4] = fused
-    }
-
-    const probs = normalize(raw)
-    return Array.from({ length: 10 }, (_, digit) => ({
-      digit,
-      prob: probs[digit],
-      ac4: calcAC([w, q, b, digit]),
-    })).sort((a, c) => c.prob - a.prob)
-  }
+  list.sort((x, y) => y.rawScore - x.rawScore)
+  return list
 }
 
 /**
- * 旋转矩阵思想 · 最大覆盖分散抽样（Max-Coverage Diversity Wheel）：
- * 从按概率排序的候选池中抽取 targetCount 组，
- * 每选入一组，对相同万/千/百位数字与相同两两数对施加覆盖衰减惩罚，
- * 避免 30 组全部挤在两三个号上，最大化单期覆盖面。
+ * 判断某注定位码是否命中当期实际前四位
  */
-function selectWheeledStage1<
-  T extends { digits: [number, number, number]; rawScore: number },
->(pool: T[], targetCount: number): T[] {
-  if (pool.length <= targetCount) return [...pool]
-
-  const chosen: T[] = []
-  const used = new Array<boolean>(pool.length).fill(false)
-  const posUsage = [new Array<number>(10).fill(0), new Array<number>(10).fill(0), new Array<number>(10).fill(0)]
-  const pairUsage = new Map<string, number>()
-
-  for (let step = 0; step < targetCount; step += 1) {
-    let bestIdx = -1
-    let bestAdjusted = -Infinity
-
-    for (let i = 0; i < pool.length; i += 1) {
-      if (used[i]) continue
-      const [w, q, b] = pool[i].digits
-      const singleOverlap = posUsage[0][w] + posUsage[1][q] + posUsage[2][b]
-      const p01 = pairUsage.get(`01:${w}${q}`) ?? 0
-      const p12 = pairUsage.get(`12:${q}${b}`) ?? 0
-      const p02 = pairUsage.get(`02:${w}${b}`) ?? 0
-      const pairOverlap = p01 + p12 + p02
-
-      // 两两重复超过 1 次时显著惩罚（旋转矩阵“保二争三”核心：减少无效重叠数对）
-      const penalty = 0.055 * singleOverlap + 0.24 * pairOverlap
-      const adjusted = pool[i].rawScore - penalty
-
-      if (adjusted > bestAdjusted) {
-        bestAdjusted = adjusted
-        bestIdx = i
-      }
-    }
-
-    if (bestIdx < 0) break
-    used[bestIdx] = true
-    const pick = pool[bestIdx]
-    chosen.push(pick)
-
-    const [w, q, b] = pick.digits
-    posUsage[0][w] += 1
-    posUsage[1][q] += 1
-    posUsage[2][b] += 1
-    pairUsage.set(`01:${w}${q}`, (pairUsage.get(`01:${w}${q}`) ?? 0) + 1)
-    pairUsage.set(`12:${q}${b}`, (pairUsage.get(`12:${q}${b}`) ?? 0) + 1)
-    pairUsage.set(`02:${w}${b}`, (pairUsage.get(`02:${w}${b}`) ?? 0) + 1)
+export function isLineHit(
+  line: PositionedBetLine,
+  actual4: readonly [number, number, number, number],
+): boolean {
+  for (let idx = 0; idx < 4; idx += 1) {
+    const p = line.pattern[idx]
+    if (p !== null && p !== actual4[idx]) return false
   }
-
-  return chosen
+  return true
 }
 
 /**
- * 核心入口：两步缩水 + 旋转覆盖分散，严格生成 <= 30 组低成本方案
+ * 核心生成函数：输出二字定 + 三字定 + 四字定金字塔组合（总组数严格 <= maxLines <= 30）
  */
-export function predictLowCostLines(
+export function predictPyramidLines(
   historyChronological: PlwRecord[],
   maxLines = 30,
-  strategy: BudgetStrategy = 'hybrid_weekly',
+  mode: ComboPortfolioMode = 'pyramid_22_5_3',
   explicitTargetPeriod?: string,
-): LowCostPrediction {
-  const cap = Math.max(6, Math.min(30, Math.trunc(maxLines)))
+): PyramidPrediction {
+  const cap = Math.max(12, Math.min(30, Math.trunc(maxLines)))
   const lastRecord = historyChronological.at(-1)
   const targetPeriod =
     explicitTargetPeriod ||
     lastRecord?.nextPeriod ||
     (lastRecord ? nextPeriodString(lastRecord.period) : '下一期')
 
-  const pos0 = scoreSinglePosition(historyChronological.map((r) => r.digits[0]), 0)
-  const pos1 = scoreSinglePosition(historyChronological.map((r) => r.digits[1]), 1)
-  const pos2 = scoreSinglePosition(historyChronological.map((r) => r.digits[2]), 2)
-  const pos3 = scoreSinglePosition(historyChronological.map((r) => r.digits[3]), 3)
+  const posDetails: readonly [PositionDetail, PositionDetail, PositionDetail, PositionDetail] = [
+    computeCausalPosDetail(historyChronological, 0),
+    computeCausalPosDetail(historyChronological, 1),
+    computeCausalPosDetail(historyChronological, 2),
+    computeCausalPosDetail(historyChronological, 3),
+  ]
 
-  const prob0 = new Array<number>(10).fill(0.1)
-  const prob1 = new Array<number>(10).fill(0.1)
-  const prob2 = new Array<number>(10).fill(0.1)
-  const prob3 = new Array<number>(10).fill(0.1)
-  for (const x of pos0.ranked) prob0[x.digit] = x.prob
-  for (const x of pos1.ranked) prob1[x.digit] = x.prob
-  for (const x of pos2.ranked) prob2[x.digit] = x.prob
-  for (const x of pos3.ranked) prob3[x.digit] = x.prob
+  const p: number[][] = posDetails.map((det) => {
+    const arr = new Array<number>(10).fill(0.1)
+    for (const item of det.ranked) arr[item.digit] = item.prob
+    return arr
+  })
 
-  const kill0 = new Set(pos0.killDigits)
-  const kill1 = new Set(pos1.killDigits)
-  const kill2 = new Set(pos2.killDigits)
-  const kill3 = new Set(pos3.killDigits)
+  // 第二步条件概率表：百位 -> 十位，前三和尾 -> 十位
+  const byBai: number[][] = Array.from({ length: 10 }, () => new Array<number>(10).fill(0.6))
+  const bySumTail: number[][] = Array.from({ length: 10 }, () => new Array<number>(10).fill(0.6))
+  for (const r of historyChronological.slice(-120)) {
+    const [w, q, b, s] = r.digits
+    byBai[b][s] += 1
+    bySumTail[(w + q + b) % 10][s] += 1
+  }
+  const pByBai = byBai.map(norm)
+  const pByTail = bySumTail.map(norm)
 
-  const filters = analyzeStage1Filters(historyChronological)
-  const hotRoadSet = new Set(filters.hotRoads3)
-
-  // === 第一步：遍历排列三全集 000~999，执行「七维容错缩水过滤」 ===
-  interface Candidate3 {
-    digits: [number, number, number]
-    code: string
-    rawScore: number
-    sum: number
-    span: number
-    ac: number
-    roadPattern: string
+  // 计算配比数量（严格 n2 + n3 + n4 === cap）
+  let n2 = 22
+  let n3 = 5
+  let n4 = 3
+  if (mode === 'pyramid_22_5_3') {
+    n2 = Math.round(cap * (22 / 30))
+    n3 = Math.max(2, Math.round(cap * (5 / 30)))
+    n4 = Math.max(1, cap - n2 - n3)
+  } else if (mode === 'steady_24_4_2') {
+    n2 = Math.round(cap * 0.8)
+    n3 = Math.max(1, Math.round(cap * 0.13))
+    n4 = Math.max(1, cap - n2 - n3)
+  } else {
+    // dual_20_6_4: 偶数平分前后二字定
+    const half = Math.floor(Math.round(cap * (20 / 30)) / 2)
+    n2 = half * 2
+    n3 = Math.max(2, Math.round(cap * 0.2))
+    n4 = Math.max(1, cap - n2 - n3)
   }
 
-  const filteredPool: Candidate3[] = []
+  // 第一步：在排列三前三位内部 3 个定位对 [0,1](万千), [0,2](万百), [1,2](千百) 中因果优选最稳的一对
+  const stage1Pairs: Array<readonly [number, number]> = [
+    [0, 1],
+    [0, 2],
+    [1, 2],
+  ]
+  let bestPair: readonly [number, number] = [0, 1]
+  let bestMetric = -1
+
+  for (const [i, j] of stage1Pairs) {
+    let recentHits = 0
+    const checkStart = Math.max(40, historyChronological.length - 18)
+    for (let k = checkStart; k < historyChronological.length; k += 1) {
+      const sub = historyChronological.slice(0, k)
+      const subP = [0, 1, 2, 3].map((pos) => {
+        const b = scorePosSubModels(sub, pos)
+        return norm(
+          Array.from(
+            { length: 10 },
+            (_, d) =>
+              0.35 * b.deficit[d] +
+              0.35 * b.pOmit[d] +
+              0.15 * b.pTrans[d] +
+              0.15 * b.pCross[d],
+          ),
+        )
+      })
+      const top = rankTwoPosCombos(sub, subP, i, j).slice(0, n2)
+      if (
+        top.some(
+          (x) =>
+            x.a === historyChronological[k].digits[i] &&
+            x.b === historyChronological[k].digits[j],
+        )
+      ) {
+        recentHits += 1
+      }
+    }
+    const currTop = rankTwoPosCombos(historyChronological, p, i, j).slice(0, n2)
+    const mass = currTop.reduce((s, x) => s + x.rawScore, 0)
+    const metric = recentHits + mass * 2
+    if (metric > bestMetric) {
+      bestMetric = metric
+      bestPair = [i, j]
+    }
+  }
+
+  // === 1. 生成二字定 (lines2) ===
+  let rawLines2: Array<{ i: number; j: number; a: number; b: number; rawScore: number }> = []
+  if (mode === 'dual_20_6_4') {
+    const half = n2 / 2
+    rawLines2 = [
+      ...rankTwoPosCombos(historyChronological, p, 0, 1, pByBai).slice(0, half),
+      ...rankTwoPosCombos(historyChronological, p, 2, 3, pByBai).slice(0, half),
+    ]
+  } else {
+    rawLines2 = rankTwoPosCombos(historyChronological, p, bestPair[0], bestPair[1], pByBai).slice(
+      0,
+      n2,
+    )
+  }
+
+  const maxS2 = rawLines2[0]?.rawScore ?? EPS
+  const lines2: PositionedBetLine[] = rawLines2.map((item) => {
+    const pat: [number | null, number | null, number | null, number | null] = [
+      null,
+      null,
+      null,
+      null,
+    ]
+    pat[item.i] = item.a
+    pat[item.j] = item.b
+    const fmt = formatPattern(pat)
+    return {
+      tier: 2,
+      code4: fmt.code4,
+      code5: fmt.code5,
+      posLabel: fmt.posLabel,
+      pattern: pat,
+      score: Math.max(65, Math.round((item.rawScore / maxS2) * 100)),
+    }
+  })
+
+  // === 2. 第一步：生成三字定 (lines3, 万千百X 为主) ===
+  const cands3: Array<{
+    pat: [number | null, number | null, number | null, number | null]
+    w: number
+    q: number
+    b: number
+    rawScore: number
+  }> = []
+
   for (let w = 0; w < 10; w += 1) {
     for (let q = 0; q < 10; q += 1) {
       for (let b = 0; b < 10; b += 1) {
-        // 硬过滤 1：剔除豹子号（000~999 概率仅 1%，长期性价比极低）
         if (w === q && q === b) continue
-
-        const sum = w + q + b
-        const span = Math.max(w, q, b) - Math.min(w, q, b)
-        const ac = calcAC([w, q, b])
-        const roadPattern = `${w % 3}${q % 3}${b % 3}`
-        const odd = (w % 2) + (q % 2) + (b % 2)
-        const big = (w >= 5 ? 1 : 0) + (q >= 5 ? 1 : 0) + (b >= 5 ? 1 : 0)
-
-        // 统计违反了多少个软过滤条件（允许容错 1 项，≥2 项直接缩水剔除！）
-        let violations = 0
-        const killHits = (kill0.has(w) ? 1 : 0) + (kill1.has(q) ? 1 : 0) + (kill2.has(b) ? 1 : 0)
-        if (killHits >= 2) continue // 同时踩中2个杀码直接剔除
-        if (killHits === 1) violations += 1
-
-        if (sum < filters.sumRange3[0] || sum > filters.sumRange3[1]) violations += 1
-        if (span < filters.spanRange3[0] || span > filters.spanRange3[1]) violations += 1
-        if (ac < 2) violations += 1 // 组三对子号记 1 次软偏离（配合其他条件容错保留热门组三，剔除冷组三）
-        if (!hotRoadSet.has(roadPattern)) violations += 1
-        if (odd === filters.lastExtremeOdd || big === filters.lastExtremeBig) violations += 1
-
-        if (violations > 1) continue
-
-        const rawScore =
-          Math.log(prob0[w] + EPS) +
-          Math.log(prob1[q] + EPS) +
-          Math.log(prob2[b] + EPS) +
-          0.30 * Math.log(filters.sumProb[sum] + EPS) +
-          0.20 * Math.log(filters.spanProb[span] + EPS) -
-          0.14 * violations
-
-        filteredPool.push({
-          digits: [w, q, b],
-          code: `${w}${q}${b}`,
-          rawScore,
-          sum,
-          span,
-          ac,
-          roadPattern,
+        const arr = [w, q, b]
+        const coveredBy2 = rawLines2.some(
+          (x) => x.i < 3 && x.j < 3 && x.a === arr[x.i] && x.b === arr[x.j],
+        )
+        cands3.push({
+          pat: [w, q, b, null],
+          w,
+          q,
+          b,
+          rawScore: p[0][w] * p[1][q] * p[2][b] * (coveredBy2 ? 1.08 : 1.0),
         })
       }
     }
   }
+  cands3.sort((x, y) => y.rawScore - x.rawScore)
 
-  filteredPool.sort((a, b) => b.rawScore - a.rawScore)
-  // 取高分前 120 组进入旋转覆盖抽样池
-  const topCandidatePool = filteredPool.slice(0, 120)
-  const wheeled30 = selectWheeledStage1(topCandidatePool, cap)
-
-  const maxRaw3 = wheeled30[0]?.rawScore ?? 0
-  const stage1Pool: ShrunkLine[] = wheeled30.map((c) => ({
-    kind: 'p3',
-    code: c.code,
-    stage1Code: c.code,
-    fourthDigit: null,
-    score: Math.max(60, Math.round(Math.exp((c.rawScore - maxRaw3) * 0.35) * 100)),
-    sum: c.sum,
-    span: c.span,
-    ac: c.ac,
-    roadPattern: c.roadPattern,
-  }))
-
-  // === 第二步：在前三位旋转核心池基础上，条件匹配定第四位（十位），生成 <= cap 组前四直选 ===
-  const scoreFourth = buildFourthConditionals(historyChronological)
-
-  // 为了覆盖均衡：前 halfPairs 组每组配 2 个最佳第四位，确保总组数精确等于 cap (<=30)
-  const baseCountForP4 = Math.max(1, Math.ceil(cap / 2))
-  const stage2Candidates: Array<ShrunkLine & { jointScore: number }> = []
-  const fourthUsage = new Array<number>(10).fill(0)
-
-  for (let i = 0; i < Math.min(wheeled30.length, baseCountForP4); i += 1) {
-    const t = wheeled30[i]
-    const [w, q, b] = t.digits
-    const ranked4 = scoreFourth(w, q, b, prob3, kill3)
-
-    // 每组前三位挑 2 个第四位（带轻微分散度激励，避免所有组都挂同一个第四位）
-    const need = stage2Candidates.length + 2 <= cap ? 2 : 1
-    const picked4: Array<{ digit: number; prob: number; ac4: number }> = []
-
-    for (let step = 0; step < need; step += 1) {
-      let bestItem = ranked4[0]
-      let bestVal = -Infinity
-      for (const item of ranked4.slice(0, 6)) {
-        if (picked4.some((p) => p.digit === item.digit)) continue
-        const val = Math.log(item.prob + EPS) - 0.06 * fourthUsage[item.digit]
-        if (val > bestVal) {
-          bestVal = val
-          bestItem = item
+  let picked3: Array<{ pat: [number | null, number | null, number | null, number | null]; rawScore: number }> = []
+  if (mode === 'dual_20_6_4' && n3 >= 3) {
+    // 双核模式下，部分配给 万千百X，部分配给 X千百十 增强后二联动
+    const n3Front = Math.ceil(n3 * 0.67)
+    const n3Back = n3 - n3Front
+    const backCands: Array<{ pat: [number | null, number | null, number | null, number | null]; rawScore: number }> = []
+    for (const q of posDetails[1].topDigits) {
+      for (const b of posDetails[2].topDigits) {
+        for (const s of posDetails[3].topDigits) {
+          if (q === b && b === s) continue
+          const ps = 0.65 * p[3][s] + 0.35 * pByBai[b][s]
+          backCands.push({ pat: [null, q, b, s], rawScore: p[1][q] * p[2][b] * ps })
         }
       }
-      picked4.push(bestItem)
-      fourthUsage[bestItem.digit] += 1
     }
-
-    for (const f of picked4) {
-      const d4 = f.digit
-      const code4 = `${t.code}${d4}`
-      const sum4 = w + q + b + d4
-      const span4 = Math.max(w, q, b, d4) - Math.min(w, q, b, d4)
-      const joint = t.rawScore + Math.log(f.prob + EPS)
-      stage2Candidates.push({
-        kind: 'p4',
-        code: code4,
-        stage1Code: t.code,
-        fourthDigit: d4,
-        score: 0,
-        sum: sum4,
-        span: span4,
-        ac: f.ac4,
-        roadPattern: `${t.roadPattern}${d4 % 3}`,
-        jointScore: joint,
-      })
-      if (stage2Candidates.length >= cap) break
-    }
-    if (stage2Candidates.length >= cap) break
-  }
-
-  stage2Candidates.sort((a, b) => b.jointScore - a.jointScore)
-  const maxJoint = stage2Candidates[0]?.jointScore ?? 0
-  const stage2Pool: ShrunkLine[] = stage2Candidates.slice(0, cap).map((item) => ({
-    kind: 'p4',
-    code: item.code,
-    stage1Code: item.stage1Code,
-    fourthDigit: item.fourthDigit,
-    score: Math.max(60, Math.round(Math.exp((item.jointScore - maxJoint) * 0.3) * 100)),
-    sum: item.sum,
-    span: item.span,
-    ac: item.ac,
-    roadPattern: item.roadPattern,
-  }))
-
-  // === 按用户选择的低成本策略组装最终 <= cap (<=30) 组打码单 ===
-  let activeLines: ShrunkLine[] = []
-  if (strategy === 'p3_wheel') {
-    activeLines = stage1Pool.slice(0, cap)
-  } else if (strategy === 'p4_sniper') {
-    activeLines = stage2Pool.slice(0, cap)
+    backCands.sort((x, y) => y.rawScore - x.rawScore)
+    picked3 = [
+      ...cands3.slice(0, n3Front).map((c) => ({ pat: c.pat, rawScore: c.rawScore })),
+      ...backCands.slice(0, n3Back),
+    ]
   } else {
-    // hybrid_weekly: 60% 排三回血防守 + 40% 前四冲奖，总组数严格 == cap (<=30)
-    // 例如 cap=30 -> 18 组排三 + 12 组前四（由前 6 组排三各配 2 个最佳第四位）
-    const p3Count = Math.round(cap * 0.6)
-    const p4Count = cap - p3Count
-    activeLines = [...stage1Pool.slice(0, p3Count), ...stage2Pool.slice(0, p4Count)]
+    picked3 = cands3.slice(0, n3).map((c) => ({ pat: c.pat, rawScore: c.rawScore }))
   }
 
-  const p3LineCount = activeLines.filter((x) => x.kind === 'p3').length
-  const p4LineCount = activeLines.filter((x) => x.kind === 'p4').length
+  const maxS3 = picked3[0]?.rawScore ?? EPS
+  const lines3: PositionedBetLine[] = picked3.map((item) => {
+    const fmt = formatPattern(item.pat)
+    return {
+      tier: 3,
+      code4: fmt.code4,
+      code5: fmt.code5,
+      posLabel: fmt.posLabel,
+      pattern: item.pat,
+      score: Math.max(68, Math.round((item.rawScore / maxS3) * 100)),
+    }
+  })
+
+  // === 3. 第二步：在前三位核心池基础上条件定第四位，生成四字定 (lines4) ===
+  const cands4: Array<{ w: number; q: number; b: number; s: number; rawScore: number }> = []
+  for (const t3 of cands3.slice(0, 12)) {
+    const tail = (t3.w + t3.q + t3.b) % 10
+    for (let d4 = 0; d4 < 10; d4 += 1) {
+      const p4 = 0.55 * p[3][d4] + 0.25 * pByBai[t3.b][d4] + 0.20 * pByTail[tail][d4]
+      cands4.push({
+        w: t3.w,
+        q: t3.q,
+        b: t3.b,
+        s: d4,
+        rawScore: t3.rawScore * p4,
+      })
+    }
+  }
+  cands4.sort((x, y) => y.rawScore - x.rawScore)
+  const top4 = cands4.slice(0, n4)
+  const maxS4 = top4[0]?.rawScore ?? EPS
+
+  const lines4: PositionedBetLine[] = top4.map((item) => {
+    const pat: [number, number, number, number] = [item.w, item.q, item.b, item.s]
+    const fmt = formatPattern(pat)
+    return {
+      tier: 4,
+      code4: fmt.code4,
+      code5: fmt.code5,
+      posLabel: fmt.posLabel,
+      pattern: pat,
+      score: Math.max(70, Math.round((item.rawScore / maxS4) * 100)),
+    }
+  })
+
+  const focusPairLabel =
+    mode === 'dual_20_6_4'
+      ? '万千定 + 百十定（双核）'
+      : `${FOUR_POSITIONS[bestPair[0]]}${FOUR_POSITIONS[bestPair[1]]}定`
 
   return {
     targetPeriod,
     sampleSize: historyChronological.length,
     maxLines: cap,
-    strategy,
-    positions: [pos0, pos1, pos2, pos3],
-    stage1Pool,
-    stage2Pool,
-    activeLines,
-    funnel: {
-      rawTotal: 10000,
-      afterKillAndFilter: filteredPool.length,
-      stage1CoreCount: stage1Pool.length,
-      finalTotalLines: activeLines.length,
-      p3LineCount,
-      p4LineCount,
-      sumRange3: filters.sumRange3,
-      spanRange3: filters.spanRange3,
-      hotRoads3: filters.hotRoads3.slice(0, 5),
-      acMin3: 2,
-    },
+    mode,
+    focusPair: bestPair,
+    focusPairLabel,
+    positions: posDetails,
+    lines2,
+    lines3,
+    lines4,
+    allLines: [...lines2, ...lines3, ...lines4],
   }
 }
 
 /**
- * 历史滚动实测评估（严格无未来函数：第 i 期只用 i 之前的历史开奖）
+ * 严格无未来函数历史滚动回测
  */
-export function evaluateHistoryLowCost(
+export function evaluatePyramidHistory(
   recordsNewestFirst: PlwRecord[],
-  evalPeriods = 56,
+  evalPeriods = 84,
   maxLines = 30,
-  strategy: BudgetStrategy = 'hybrid_weekly',
-): HistoryEvalSummary {
+  mode: ComboPortfolioMode = 'pyramid_22_5_3',
+): PyramidHistorySummary {
   const chrono = [...recordsNewestFirst].reverse()
   const minTrain = 45
   const actualEval = Math.min(evalPeriods, Math.max(0, chrono.length - minTrain))
 
-  const rowsNewestFirst: HistoryEvalRow[] = []
-  const killOkCounts = [0, 0, 0, 0]
-  let p3ActiveHits = 0
-  let p4ActiveHits = 0
-  let p3PoolHits = 0
-  let p4PoolHits = 0
-  let anyWinCount = 0
+  const rowsNewestFirst: PyramidHistoryRow[] = []
+  let periodsWithHit2 = 0
+  let periodsWithHit3 = 0
+  let periodsWithHit4 = 0
+  let totalHit2Bets = 0
+  let totalHit3Bets = 0
+  let totalHit4Bets = 0
 
   for (let i = chrono.length - 1; i >= chrono.length - actualEval; i -= 1) {
     const target = chrono[i]
     const train = chrono.slice(0, i)
-    const pred = predictLowCostLines(train, maxLines, strategy, target.period)
+    const pred = predictPyramidLines(train, maxLines, mode, target.period)
 
-    const [w, q, b, s, fifth] = target.digits
-    const actual3 = `${w}${q}${b}`
-    const actual4 = `${w}${q}${b}${s}`
-
-    const k0 = !pred.positions[0].killDigits.includes(w)
-    const k1 = !pred.positions[1].killDigits.includes(q)
-    const k2 = !pred.positions[2].killDigits.includes(b)
-    const k3 = !pred.positions[3].killDigits.includes(s)
-    if (k0) killOkCounts[0] += 1
-    if (k1) killOkCounts[1] += 1
-    if (k2) killOkCounts[2] += 1
-    if (k3) killOkCounts[3] += 1
-
-    const coreHits: readonly [boolean, boolean, boolean, boolean] = [
-      pred.positions[0].corePicks.includes(w),
-      pred.positions[1].corePicks.includes(q),
-      pred.positions[2].corePicks.includes(b),
-      pred.positions[3].corePicks.includes(s),
+    const actual4: readonly [number, number, number, number] = [
+      target.digits[0],
+      target.digits[1],
+      target.digits[2],
+      target.digits[3],
     ]
 
-    const hitP3InActive = pred.activeLines.some((l) => l.kind === 'p3' && l.code === actual3)
-    const hitP4InActive = pred.activeLines.some((l) => l.kind === 'p4' && l.code === actual4)
-    const hitP3Pool = pred.stage1Pool.some((l) => l.code === actual3)
-    const hitP4Pool = pred.stage2Pool.some((l) => l.code === actual4)
+    const matched2 = pred.lines2.filter((l) => isLineHit(l, actual4))
+    const matched3 = pred.lines3.filter((l) => isLineHit(l, actual4))
+    const matched4 = pred.lines4.filter((l) => isLineHit(l, actual4))
 
-    if (hitP3InActive) p3ActiveHits += 1
-    if (hitP4InActive) p4ActiveHits += 1
-    if (hitP3Pool) p3PoolHits += 1
-    if (hitP4Pool) p4PoolHits += 1
-    if (hitP3InActive || hitP4InActive) anyWinCount += 1
+    if (matched2.length > 0) periodsWithHit2 += 1
+    if (matched3.length > 0) periodsWithHit3 += 1
+    if (matched4.length > 0) periodsWithHit4 += 1
+
+    totalHit2Bets += matched2.length
+    totalHit3Bets += matched3.length
+    totalHit4Bets += matched4.length
 
     rowsNewestFirst.push({
       period: target.period,
       day: target.day,
-      actual3,
-      actual4,
-      actual5th: fifth,
+      actualDigits4: actual4,
+      actual5th: target.digits[4],
+      actual4Str: actual4.join(''),
       prediction: pred,
-      killSuccess: [k0, k1, k2, k3],
-      coreHits,
-      hitP3InActive,
-      hitP4InActive,
-      hitP3Pool,
-      hitP4Pool,
+      hit2Count: matched2.length,
+      hit3Count: matched3.length,
+      hit4Count: matched4.length,
+      matchedCodes5: [...matched4, ...matched3, ...matched2].map((l) => l.code5),
     })
   }
 
-  const denom = Math.max(1, rowsNewestFirst.length)
   return {
     total: rowsNewestFirst.length,
     maxLines,
-    strategy,
-    killAccuracy: [
-      killOkCounts[0] / denom,
-      killOkCounts[1] / denom,
-      killOkCounts[2] / denom,
-      killOkCounts[3] / denom,
-    ],
-    p3ActiveHits,
-    p4ActiveHits,
-    p3PoolHits,
-    p4PoolHits,
-    anyWinCount,
+    mode,
+    periodsWithHit2,
+    periodsWithHit3,
+    periodsWithHit4,
+    totalHit2Bets,
+    totalHit3Bets,
+    totalHit4Bets,
     rowsNewestFirst,
   }
 }

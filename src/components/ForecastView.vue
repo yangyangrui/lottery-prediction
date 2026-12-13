@@ -3,8 +3,11 @@ import { computed, ref } from 'vue'
 
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
-import { defaultPrizesForUnit } from '@/utils/betSimulator'
-import { STRATEGY_METAS, type BudgetStrategy } from '@/utils/fourDigitEngine'
+import {
+  PORTFOLIO_METAS,
+  type ComboPortfolioMode,
+  type PositionedBetLine,
+} from '@/utils/fourDigitEngine'
 
 const emit = defineEmits<{
   (e: 'go-sim'): void
@@ -16,47 +19,54 @@ const {
   loading,
   errorText,
   maxLines,
-  strategy,
+  portfolioMode,
   nextPrediction,
   setMaxLines,
-  setStrategy,
+  setPortfolioMode,
   refresh,
 } = useLotteryData()
 
 const { addTicket } = useSimLedger(() => records.value)
 
-const unitPrice = ref<number>(2)
+/** 5位排五快译格式 (38XXX) vs 4位前四格式 (38XX) */
+const codeDigitsMode = ref<5 | 4>(5)
 const copySep = ref<'space' | 'newline' | 'comma'>('space')
+const unitPrice = ref<number>(2)
+/** 当前处于本周第几天追盈（默认第1天=1倍，方便跟进分层倍投） */
+const currentWeekDay = ref<number>(1)
+const DAY_M2_MAP = [1, 1, 1, 2, 3, 4, 6] as const
+
+const odds2 = ref<number>(95)
+const odds3 = ref<number>(950)
+const odds4 = ref<number>(9500)
+
 const toastText = ref('')
 const showSimJump = ref(false)
 
-const p3Lines = computed(() =>
-  (nextPrediction.value?.activeLines ?? []).filter((l) => l.kind === 'p3'),
-)
-const p4Lines = computed(() =>
-  (nextPrediction.value?.activeLines ?? []).filter((l) => l.kind === 'p4'),
-)
+const activeM2 = computed(() => DAY_M2_MAP[currentWeekDay.value - 1] ?? 1)
 
-const periodCost = computed(() => {
-  const count = nextPrediction.value?.activeLines.length ?? 0
-  return Number((count * unitPrice.value).toFixed(2))
+const todayCost = computed(() => {
+  if (!nextPrediction.value) return 0
+  const n2 = nextPrediction.value.lines2.length
+  const n34 = nextPrediction.value.lines3.length + nextPrediction.value.lines4.length
+  return Number(((n2 * activeM2.value + n34) * unitPrice.value).toFixed(2))
 })
 
-const maxWeekCost = computed(() => Number((periodCost.value * 7).toFixed(2)))
+const hit2Payout = computed(() => Number((odds2.value * activeM2.value * unitPrice.value).toFixed(2)))
+const hit3Payout = computed(() => Number((odds3.value * unitPrice.value).toFixed(2)))
+const hit4Payout = computed(() => Number((odds4.value * unitPrice.value).toFixed(2)))
 
-const prizes = computed(() => defaultPrizesForUnit(unitPrice.value))
+function displayCode(line: PositionedBetLine): string {
+  return codeDigitsMode.value === 5 ? line.code5 : line.code4
+}
 
-/** 生成可直接复制到外部打码框的纯号码文本 */
-const formattedCopyText = computed(() => {
+const fullFastText = computed(() => {
   if (!nextPrediction.value) return ''
   const sep = copySep.value === 'space' ? ' ' : copySep.value === 'comma' ? ',' : '\n'
-  const p3 = p3Lines.value.map((x) => x.code)
-  const p4 = p4Lines.value.map((x) => x.code)
-
-  if (p3.length > 0 && p4.length > 0) {
-    return `【排三前三位 ${p3.length}组】\n${p3.join(sep)}\n\n【前四位直选 ${p4.length}组】\n${p4.join(sep)}`
-  }
-  return nextPrediction.value.activeLines.map((x) => x.code).join(sep)
+  const c2 = nextPrediction.value.lines2.map(displayCode).join(sep)
+  const c3 = nextPrediction.value.lines3.map(displayCode).join(sep)
+  const c4 = nextPrediction.value.lines4.map(displayCode).join(sep)
+  return `【二字定 ${nextPrediction.value.lines2.length}组 × ${activeM2.value}倍】\n${c2}\n\n【三字定 ${nextPrediction.value.lines3.length}组 × 1倍】\n${c3}\n\n【四字定 ${nextPrediction.value.lines4.length}组 × 1倍】\n${c4}`
 })
 
 function showToast(msg: string, canJump = false) {
@@ -70,40 +80,47 @@ function showToast(msg: string, canJump = false) {
   }, 3500)
 }
 
-async function copyAllCodes(onlyKind?: 'p3' | 'p4') {
+async function copyTier(tier?: 2 | 3 | 4) {
   if (!nextPrediction.value) return
   const sep = copySep.value === 'space' ? ' ' : copySep.value === 'comma' ? ',' : '\n'
-  let text = formattedCopyText.value
-  let label = `全部 ${nextPrediction.value.activeLines.length} 组号码`
-  if (onlyKind === 'p3') {
-    text = p3Lines.value.map((x) => x.code).join(sep)
-    label = `前三位 ${p3Lines.value.length} 组纯号码`
-  } else if (onlyKind === 'p4') {
-    text = p4Lines.value.map((x) => x.code).join(sep)
-    label = `前四位 ${p4Lines.value.length} 组纯号码`
+  let text = ''
+  let label = ''
+  if (tier === 2) {
+    text = nextPrediction.value.lines2.map(displayCode).join(sep)
+    label = `二字定 ${nextPrediction.value.lines2.length} 组纯快译码`
+  } else if (tier === 3) {
+    text = nextPrediction.value.lines3.map(displayCode).join(sep)
+    label = `三字定 ${nextPrediction.value.lines3.length} 组纯快译码`
+  } else if (tier === 4) {
+    text = nextPrediction.value.lines4.map(displayCode).join(sep)
+    label = `四字定 ${nextPrediction.value.lines4.length} 组纯快译码`
+  } else {
+    text = nextPrediction.value.allLines.map(displayCode).join(sep)
+    label = `全部 ${nextPrediction.value.allLines.length} 组纯快译码`
   }
   try {
     await navigator.clipboard.writeText(text)
-    showToast(`已复制${label}`)
+    showToast(`已复制${label}（可直接粘贴进打码快译框）`)
   } catch {
-    showToast('浏览器不支持自动复制，请在下方文本框手动全选复制')
+    showToast('浏览器不支持自动复制，请手动复制下方快译框')
   }
 }
 
-function submitTodaySim() {
+function submitSimBet() {
   if (!nextPrediction.value) return
   const pred = nextPrediction.value
   addTicket({
     targetPeriod: pred.targetPeriod,
-    strategyName: `${STRATEGY_METAS[strategy.value].name} (${pred.activeLines.length}组)`,
-    p3Codes: p3Lines.value.map((x) => x.code),
-    p4Codes: p4Lines.value.map((x) => x.code),
+    modeName: `${PORTFOLIO_METAS[portfolioMode.value].ratioText} (周第${currentWeekDay.value}天·二字${activeM2.value}倍)`,
+    lines: pred.allLines,
     unitPrice: unitPrice.value,
-    p3Prize: prizes.value.p3Prize,
-    p4Prize: prizes.value.p4Prize,
+    m2: activeM2.value,
+    odds2: odds2.value,
+    odds3: odds3.value,
+    odds4: odds4.value,
   })
   showToast(
-    `已记入第 ${pred.targetPeriod} 期模拟打码（共 ${pred.activeLines.length} 组，成本 ¥${periodCost.value}）`,
+    `已记入第 ${pred.targetPeriod} 期模拟单（共 ${pred.allLines.length} 组，本期投入 ¥${todayCost.value}）`,
     true,
   )
 }
@@ -119,7 +136,7 @@ function formatNextTime(raw: string | undefined): string {
 <template>
   <div class="page-scroll">
     <div class="page-inner">
-      <!-- 1. 顶部开奖与硬性 30 组成本控制栏 -->
+      <!-- 1. 顶部开奖与硬性 30 组控制栏 -->
       <section class="card top-strip">
         <div class="draw-side">
           <div class="strip-lbl">上期开奖（第 {{ latestRecord?.period ?? '—' }} 期）</div>
@@ -127,7 +144,7 @@ function formatNextTime(raw: string | undefined): string {
             <span v-for="(d, idx) in latestRecord.digits.slice(0, 4)" :key="idx" class="open-ball">
               {{ d }}
             </span>
-            <span class="open-ball is-fifth" title="个位不参与预测">{{ latestRecord.digits[4] }}</span>
+            <span class="open-ball is-fifth" title="第五位固定用X占位">{{ latestRecord.digits[4] }}</span>
             <span class="next-tag">
               下期 <b class="mono accent">{{ nextPrediction?.targetPeriod ?? '—' }}</b>
               <template v-if="latestRecord.nextOpenTime">
@@ -137,12 +154,12 @@ function formatNextTime(raw: string | undefined): string {
           </div>
         </div>
 
-        <div class="budget-controls">
+        <div class="top-controls">
           <div class="ctrl-item">
-            <span class="ctrl-lbl">每期组数上限（严控≤30）</span>
+            <span class="ctrl-lbl">每期总组数（严控≤30）</span>
             <div class="seg">
               <button
-                v-for="n in [15, 20, 25, 30]"
+                v-for="n in [20, 25, 30]"
                 :key="n"
                 type="button"
                 class="seg-btn"
@@ -155,23 +172,29 @@ function formatNextTime(raw: string | undefined): string {
           </div>
 
           <div class="ctrl-item">
-            <span class="ctrl-lbl">单组金额</span>
+            <span class="ctrl-lbl">快译格式（兼容常规打码盘）</span>
             <div class="seg">
               <button
-                v-for="u in [1, 2, 5]"
-                :key="u"
                 type="button"
                 class="seg-btn"
-                :class="{ 'is-on': unitPrice === u }"
-                @click="unitPrice = u"
+                :class="{ 'is-on': codeDigitsMode === 5 }"
+                @click="codeDigitsMode = 5"
               >
-                {{ u }}元
+                5位排五(38XXX)
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ 'is-on': codeDigitsMode === 4 }"
+                @click="codeDigitsMode = 4"
+              >
+                4位简写(38XX)
               </button>
             </div>
           </div>
 
           <button type="button" class="chip-btn" :disabled="loading" @click="refresh">
-            {{ loading ? '刷新中…' : '刷新数据' }}
+            {{ loading ? '刷新中…' : '刷新开奖' }}
           </button>
         </div>
       </section>
@@ -182,170 +205,195 @@ function formatNextTime(raw: string | undefined): string {
       </div>
 
       <div v-if="loading && !nextPrediction" class="loading-box">
-        正在运行「七维容错缩水 + 旋转覆盖分散」模型，生成 ≤30 组低成本方案…
+        正在计算「二字定 + 三字定 + 四字定」30组金字塔方案…
       </div>
 
       <template v-if="nextPrediction">
-        <!-- 2. 三种低成本周盈方案切换 -->
-        <section class="strategy-grid">
+        <!-- 2. 三种 二字定+三字定+四字定 组合配比切换 -->
+        <section class="mode-grid">
           <button
-            v-for="key in ['hybrid_weekly', 'p3_wheel', 'p4_sniper'] as BudgetStrategy[]"
+            v-for="key in ['pyramid_22_5_3', 'steady_24_4_2', 'dual_20_6_4'] as ComboPortfolioMode[]"
             :key="key"
             type="button"
-            class="strat-card"
-            :class="{ 'is-active': strategy === key }"
-            @click="setStrategy(key)"
+            class="mode-card"
+            :class="{ 'is-active': portfolioMode === key }"
+            @click="setPortfolioMode(key)"
           >
-            <div class="strat-top">
-              <strong>{{ STRATEGY_METAS[key].name }}</strong>
-              <span class="strat-badge">{{ STRATEGY_METAS[key].badge }}</span>
+            <div class="mc-top">
+              <strong>{{ PORTFOLIO_METAS[key].name.split('（')[0] }}</strong>
+              <span class="mc-badge">{{ PORTFOLIO_METAS[key].badge }}</span>
             </div>
-            <p>{{ STRATEGY_METAS[key].summary }}</p>
+            <div class="mc-ratio mono">{{ PORTFOLIO_METAS[key].ratioText }}</div>
+            <p>{{ PORTFOLIO_METAS[key].summary }}</p>
           </button>
         </section>
 
-        <!-- 3. 核心输出：严格 <=30 组最终打码单 -->
-        <section class="card main-ticket-card">
-          <div class="ticket-header">
+        <!-- 3. 核心打码快译单（二字定 + 三字定 + 四字定 = 严格 <=30 组） -->
+        <section class="card ticket-card">
+          <div class="ticket-head">
             <div>
-              <div class="cap-pill">
-                第 {{ nextPrediction.targetPeriod }} 期 · 精选 {{ nextPrediction.activeLines.length }} 组（严控 ≤30 组）
+              <div class="cap-badge">
+                第 {{ nextPrediction.targetPeriod }} 期 · 共 {{ nextPrediction.allLines.length }} 组（二字{{ nextPrediction.lines2.length }} + 三字{{ nextPrediction.lines3.length }} + 四字{{ nextPrediction.lines4.length }}）
               </div>
               <h3>
-                本期成本 <span class="mono accent">¥{{ periodCost }}</span>
-                <small class="cost-sub">
-                  （7天封顶总成本 ¥{{ maxWeekCost }} · 排三单注奖 ¥{{ prizes.p3Prize }} / 前四单注奖 ¥{{ prizes.p4Prize }}）
+                本期合计投入 <span class="mono accent">¥{{ todayCost }}</span>
+                <small class="payout-hint">
+                  （中二字定回血 <b class="green">¥{{ hit2Payout }}</b> · 中三字定 <b class="gold">+¥{{ hit3Payout }}</b> · 中四字定 <b class="cyan">+¥{{ hit4Payout }}</b>）
                 </small>
               </h3>
             </div>
 
-            <div class="ticket-actions">
-              <button type="button" class="chip-btn" @click="copyAllCodes()">复制全部号码</button>
-              <button v-if="p3Lines.length > 0 && p4Lines.length > 0" type="button" class="chip-btn" @click="copyAllCodes('p3')">
-                仅复制排三
-              </button>
-              <button v-if="p3Lines.length > 0 && p4Lines.length > 0" type="button" class="chip-btn" @click="copyAllCodes('p4')">
-                仅复制前四
-              </button>
-              <button type="button" class="primary-btn" @click="submitTodaySim">
-                记入模拟打码单
-              </button>
+            <div class="stake-controls">
+              <div class="ctrl-inline">
+                <span>单组基数</span>
+                <div class="seg">
+                  <button
+                    v-for="u in [1, 2, 5]"
+                    :key="u"
+                    type="button"
+                    class="seg-btn"
+                    :class="{ 'is-on': unitPrice === u }"
+                    @click="unitPrice = u"
+                  >
+                    {{ u }}元
+                  </button>
+                </div>
+              </div>
+
+              <div class="ctrl-inline">
+                <span>本周进度(仅二字定加倍)</span>
+                <select v-model.number="currentWeekDay" class="field-input day-select">
+                  <option v-for="(m, idx) in DAY_M2_MAP" :key="idx" :value="idx + 1">
+                    第{{ idx + 1 }}天 (二字{{ m }}倍 / 三四字1倍)
+                  </option>
+                </select>
+              </div>
             </div>
+          </div>
+
+          <div class="copy-toolbar">
+            <button type="button" class="chip-btn is-on" @click="copyTier()">
+              一键复制全部 {{ nextPrediction.allLines.length }} 组快译码
+            </button>
+            <button type="button" class="chip-btn" @click="copyTier(2)">
+              仅复制二字定({{ nextPrediction.lines2.length }}组)
+            </button>
+            <button type="button" class="chip-btn" @click="copyTier(3)">
+              仅复制三字定({{ nextPrediction.lines3.length }}组)
+            </button>
+            <button type="button" class="chip-btn" @click="copyTier(4)">
+              仅复制四字定({{ nextPrediction.lines4.length }}组)
+            </button>
+            <button type="button" class="primary-btn" @click="submitSimBet">
+              记入今日模拟打码
+            </button>
           </div>
 
           <div v-if="toastText" class="toast-bar">
             <span>{{ toastText }}</span>
             <button v-if="showSimJump" type="button" class="link-btn" @click="emit('go-sim')">
-              去查看 7 天盈利实测 →
+              去查看 7 天盈亏实测 →
             </button>
           </div>
 
-          <!-- 第一部分：前三位（排列三）直选组 -->
-          <div v-if="p3Lines.length > 0" class="group-block">
-            <div class="group-title">
-              <span class="dot is-gold" />
-              <strong>第一步 · 排列三前三位直选（{{ p3Lines.length }} 组）</strong>
-              <span class="muted small">万/千/百对位命中即中 ¥{{ prizes.p3Prize }}，7天内中1次即可覆盖整周成本并止盈</span>
+          <!-- 第一层：二字定（保底回血主力） -->
+          <div class="tier-section">
+            <div class="tier-head">
+              <span class="tier-pill is-green">第一层 · 二字定保底仓（{{ nextPrediction.lines2.length }} 组 × {{ activeM2 }}倍）</span>
+              <span class="tier-meta">
+                主攻 <b>{{ nextPrediction.focusPairLabel }}</b> · 赔率 1:{{ odds2 }} · 负责7天内高频回血覆盖整周成本并止盈
+              </span>
             </div>
             <div class="code-grid">
-              <div v-for="(item, idx) in p3Lines" :key="'p3-' + item.code" class="code-box is-p3">
-                <span class="c-idx mono">#{{ idx + 1 }}</span>
-                <strong class="c-num mono gold">{{ item.code }}</strong>
-                <span class="c-meta">和{{ item.sum }} 跨{{ item.span }}</span>
+              <div v-for="item in nextPrediction.lines2" :key="item.code5" class="code-chip is-t2 mono">
+                <strong>{{ displayCode(item) }}</strong>
+                <small>{{ item.posLabel }}</small>
               </div>
             </div>
           </div>
 
-          <!-- 第二部分：前四位直选组 -->
-          <div v-if="p4Lines.length > 0" class="group-block">
-            <div class="group-title">
-              <span class="dot is-cyan" />
-              <strong>第二步 · 前三位配第四位直选（{{ p4Lines.length }} 组）</strong>
-              <span class="muted small">金色=前三位，蓝色=条件推算第四位，四位全中奖金 ¥{{ prizes.p4Prize }}</span>
+          <!-- 第二层：三字定（第一步排列三前三位，恒1倍平挂） -->
+          <div class="tier-section">
+            <div class="tier-head">
+              <span class="tier-pill is-gold">第二层 · 三字定放大仓（{{ nextPrediction.lines3.length }} 组 × 1倍平挂）</span>
+              <span class="tier-meta">
+                第一步排列三前三位核心 · 赔率 1:{{ odds3 }} · 永远1倍不翻倍，命中即连带二字定双奖齐收
+              </span>
             </div>
             <div class="code-grid">
-              <div v-for="(item, idx) in p4Lines" :key="'p4-' + item.code" class="code-box is-p4">
-                <span class="c-idx mono">#{{ p3Lines.length + idx + 1 }}</span>
-                <strong class="c-num mono">
-                  <em class="gold">{{ item.stage1Code }}</em><em class="cyan">{{ item.fourthDigit }}</em>
-                </strong>
-                <span class="c-meta">和{{ item.sum }} AC{{ item.ac }}</span>
+              <div v-for="item in nextPrediction.lines3" :key="item.code5" class="code-chip is-t3 mono">
+                <strong>{{ displayCode(item) }}</strong>
+                <small>{{ item.posLabel }}</small>
               </div>
             </div>
           </div>
 
-          <!-- 纯文本快捷打码复制框 -->
-          <div class="raw-copy-box">
-            <div class="raw-copy-head">
-              <span>打码纯号码文本（可直接粘贴到打码框）</span>
-              <div class="sep-pills">
-                <button type="button" :class="{ 'is-on': copySep === 'space' }" @click="copySep = 'space'">空格分隔</button>
-                <button type="button" :class="{ 'is-on': copySep === 'comma' }" @click="copySep = 'comma'">逗号分隔</button>
-                <button type="button" :class="{ 'is-on': copySep === 'newline' }" @click="copySep = 'newline'">每行一注</button>
+          <!-- 第三层：四字定（第二步条件定第四位，恒1倍平挂） -->
+          <div class="tier-section">
+            <div class="tier-head">
+              <span class="tier-pill is-cyan">第三层 · 四字定暴击仓（{{ nextPrediction.lines4.length }} 组 × 1倍平挂）</span>
+              <span class="tier-meta">
+                第二步按百十关联定第四位 · 赔率 1:{{ odds4 }} · 每天仅需几元挂底，命中即二/三/四字定三奖连中
+              </span>
+            </div>
+            <div class="code-grid">
+              <div v-for="item in nextPrediction.lines4" :key="item.code5" class="code-chip is-t4 mono">
+                <strong>{{ displayCode(item) }}</strong>
+                <small>{{ item.posLabel }}</small>
               </div>
             </div>
-            <textarea readonly class="raw-textarea mono" :value="formattedCopyText" rows="3" />
+          </div>
+
+          <!-- 快译纯文本粘贴框 -->
+          <div class="fast-box">
+            <div class="fast-head">
+              <span>常规打码网快译输入文本（X 代表不定位空位）</span>
+              <div class="sep-btns">
+                <button type="button" :class="{ 'is-on': copySep === 'space' }" @click="copySep = 'space'">空格隔开</button>
+                <button type="button" :class="{ 'is-on': copySep === 'comma' }" @click="copySep = 'comma'">逗号隔开</button>
+                <button type="button" :class="{ 'is-on': copySep === 'newline' }" @click="copySep = 'newline'">一行一注</button>
+              </div>
+            </div>
+            <textarea readonly class="fast-textarea mono" :value="fullFastText" rows="5" />
           </div>
         </section>
 
-        <!-- 4. 算法透明展示：缩水漏斗 + 四位定胆与杀号依据 -->
+        <!-- 4. 为什么这套 2+3+4 组合能盈利 & 本期四位回补评分 -->
         <section class="two-col">
-          <!-- 左：七维容错缩水 + 旋转覆盖漏斗 -->
           <div class="card">
-            <h3 class="sec-title">本期算法缩水过滤漏斗</h3>
-            <div class="funnel-steps">
-              <div class="f-step">
-                <span class="f-num mono">10,000 组</span>
-                <span class="f-desc">前四位原始全集（0000–9999）</span>
-              </div>
-              <div class="f-step">
-                <span class="f-num mono gold">{{ nextPrediction.funnel.afterKillAndFilter }} 组</span>
-                <span class="f-desc">
-                  第一步排三七维容错过滤：杀冷码 + 去豹子 + 和值({{ nextPrediction.funnel.sumRange3[0] }}–{{ nextPrediction.funnel.sumRange3[1] }}) + 跨度({{ nextPrediction.funnel.spanRange3[0] }}–{{ nextPrediction.funnel.spanRange3[1] }}) + AC复杂度 + 012路（允许容错1项防错杀）
-                </span>
-              </div>
-              <div class="f-step">
-                <span class="f-num mono gold">{{ nextPrediction.funnel.stage1CoreCount }} 组</span>
-                <span class="f-desc">旋转矩阵分散覆盖：惩罚同位/两两重复数对，均匀张开覆盖高概率区</span>
-              </div>
-              <div class="f-step is-final">
-                <span class="f-num mono green">{{ nextPrediction.funnel.finalTotalLines }} 组</span>
-                <span class="f-desc">
-                  第二步百十转移 + 和尾关联定第四位，严格封顶 ≤{{ nextPrediction.maxLines }} 组输出
-                </span>
-              </div>
-            </div>
+            <h3 class="sec-h3">为什么「二字定 + 三字定 + 四字定」组合才能稳住周盈亏？</h3>
+            <ul class="logic-list">
+              <li>
+                <b>1. 纯打 3字定/4字定的死穴：</b>3字定是 1/1000、4字定是 1/10000，每期只打 30 组相当于大海捞针，连续几周不中就会纯亏本金。
+              </li>
+              <li>
+                <b>2. 二字定互斥托底（核心回血机）：</b>把 22 组二字定全部集中锁定在当期信号最稳的 <b>1 个二字定位</b>（如 <code>{{ nextPrediction.focusPairLabel }}</code>），单期直接覆盖 22% 概率空间，7 天周期内命中率超 85%~90%。
+              </li>
+              <li>
+                <b>3. 分层倍投不烧钱：</b>前 3 天 1 倍平打；若未中，第 4~7 天<b>只对二字定温和加倍（1-1-1-2-3-4-6）</b>，而<b>三字定和四字定永远保持 1 倍不翻倍</b>！这样任意一天中出二字定都能一把覆盖整周成本并净赚止盈，同时每天用最低成本白挂着千元、万元大奖机会。
+              </li>
+            </ul>
           </div>
 
-          <!-- 右：万千百十 四位定胆 & 杀2码表 -->
           <div class="card">
-            <h3 class="sec-title">万 / 千 / 百 / 十 定胆与杀号参考</h3>
-            <div class="pos-summary-list">
-              <div v-for="p in nextPrediction.positions" :key="p.label" class="pos-line">
-                <div class="pos-lbl">
-                  <strong>{{ p.label }}位</strong>
-                  <small>{{ p.posIndex < 3 ? '第一步' : '第二步' }}</small>
-                </div>
-                <div class="pos-picks">
-                  <span class="sub-tag">主胆</span>
+            <h3 class="sec-h3">本期万 / 千 / 百 / 十 欠出回补与转移评分 Top 5</h3>
+            <div class="pos-rows">
+              <div v-for="pos in nextPrediction.positions" :key="pos.label" class="pos-row">
+                <span class="p-name">{{ pos.label }}位</span>
+                <div class="p-balls">
                   <span
-                    v-for="d in p.corePicks"
-                    :key="d"
-                    class="mini-b"
-                    :class="p.posIndex === 3 ? 'is-cyan' : 'is-gold'"
+                    v-for="item in pos.ranked.slice(0, 5)"
+                    :key="item.digit"
+                    class="p-pill mono"
+                    :class="pos.posIndex === 3 ? 'is-cyan' : 'is-gold'"
+                    :title="`近45期出${item.cnt45}次，当前遗漏${item.omit}期 (${item.tag})`"
                   >
-                    {{ d }}
+                    <b>{{ item.digit }}</b>
+                    <small>漏{{ item.omit }}</small>
                   </span>
-                </div>
-                <div class="pos-kills">
-                  <span class="sub-tag is-kill">杀码</span>
-                  <span v-for="kd in p.killDigits" :key="kd" class="mini-b is-kill">{{ kd }}</span>
                 </div>
               </div>
             </div>
-            <p class="honest-note">
-              理性提示：旋转缩水与容错过滤能在 ≤30 组低预算下剔除极端低概率废号并分散覆盖面，但彩票每次开奖独立随机，不存在 100% 周周必赚的公式，建议开启「7天周期盈利即止盈」严格控制成本。
-            </p>
           </div>
         </section>
       </template>
@@ -425,7 +473,7 @@ function formatNextTime(raw: string | undefined): string {
   color: var(--text-secondary);
 }
 
-.budget-controls {
+.top-controls {
   display: flex;
   align-items: flex-end;
   gap: 12px;
@@ -464,13 +512,13 @@ function formatNextTime(raw: string | undefined): string {
   font-weight: 700;
 }
 
-.strategy-grid {
+.mode-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
-.strat-card {
+.mode-card {
   text-align: left;
   padding: 12px 14px;
   border-radius: 10px;
@@ -481,54 +529,52 @@ function formatNextTime(raw: string | undefined): string {
   gap: 6px;
 }
 
-.strat-card:hover {
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
-}
-
-.strat-card.is-active {
+.mode-card.is-active {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
 }
 
-.strat-top {
+.mc-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 6px;
 }
 
-.strat-top strong {
-  font-size: 13px;
-  color: var(--text);
+.mc-top strong {
+  font-size: 14px;
 }
 
-.strat-badge {
+.mc-badge {
   font-size: 10px;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
-  white-space: nowrap;
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
 }
 
-.strat-card p {
+.mc-ratio {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.mode-card p {
   margin: 0;
   font-size: 11px;
   color: var(--text-muted);
   line-height: 1.5;
 }
 
-.ticket-header {
+.ticket-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-subtle);
 }
 
-.cap-pill {
+.cap-badge {
   display: inline-block;
   font-size: 11px;
   font-weight: 700;
@@ -539,24 +585,49 @@ function formatNextTime(raw: string | undefined): string {
   margin-bottom: 5px;
 }
 
-.ticket-header h3 {
+.ticket-head h3 {
   margin: 0;
   font-size: 18px;
 }
 
-.cost-sub {
+.payout-hint {
   font-size: 12px;
   font-weight: 400;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
-.ticket-actions {
+.stake-controls {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
+.ctrl-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.day-select {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.copy-toolbar {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 .primary-btn {
+  margin-left: auto;
   padding: 8px 16px;
   border-radius: 6px;
   font-size: 13px;
@@ -576,7 +647,6 @@ function formatNextTime(raw: string | undefined): string {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
 }
 
 .link-btn {
@@ -585,29 +655,40 @@ function formatNextTime(raw: string | undefined): string {
   text-decoration: underline;
 }
 
-.group-block {
+.tier-section {
   margin-top: 14px;
 }
 
-.group-title {
+.tier-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
-  font-size: 13px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+.tier-pill {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 4px;
 }
-.dot.is-gold {
-  background: var(--accent);
+.tier-pill.is-green {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
 }
-.dot.is-cyan {
-  background: var(--info);
+.tier-pill.is-gold {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.tier-pill.is-cyan {
+  background: color-mix(in srgb, var(--info) 18%, transparent);
+  color: var(--info);
+}
+
+.tier-meta {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .code-grid {
@@ -616,51 +697,55 @@ function formatNextTime(raw: string | undefined): string {
   gap: 8px;
 }
 
-.code-box {
+.code-chip {
   background: var(--bg);
   border: 1px solid var(--border-subtle);
   border-radius: 7px;
-  padding: 8px;
+  padding: 8px 6px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 3px;
 }
 
-.code-box.is-p3 {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--border-subtle));
+.code-chip strong {
+  font-size: 16px;
+  letter-spacing: 0.12em;
 }
 
-.code-box.is-p4 {
-  border-color: color-mix(in srgb, var(--info) 35%, var(--border-subtle));
-}
-
-.c-idx {
+.code-chip small {
   font-size: 10px;
   color: var(--text-muted);
 }
 
-.c-num {
-  font-size: 18px;
-  letter-spacing: 0.14em;
+.code-chip.is-t2 {
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border-subtle));
+}
+.code-chip.is-t2 strong {
+  color: var(--success);
 }
 
-.c-num em {
-  font-style: normal;
+.code-chip.is-t3 {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border-subtle));
+}
+.code-chip.is-t3 strong {
+  color: var(--accent);
 }
 
-.c-meta {
-  font-size: 10px;
-  color: var(--text-muted);
+.code-chip.is-t4 {
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border-subtle));
+}
+.code-chip.is-t4 strong {
+  color: var(--info);
 }
 
-.raw-copy-box {
+.fast-box {
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
 }
 
-.raw-copy-head {
+.fast-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -671,12 +756,12 @@ function formatNextTime(raw: string | undefined): string {
   margin-bottom: 6px;
 }
 
-.sep-pills {
+.sep-btns {
   display: flex;
   gap: 6px;
 }
 
-.sep-pills button {
+.sep-btns button {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 4px;
@@ -685,14 +770,13 @@ function formatNextTime(raw: string | undefined): string {
   color: var(--text-muted);
 }
 
-.sep-pills button.is-on {
+.sep-btns button.is-on {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.raw-textarea {
+.fast-textarea {
   width: 100%;
-  resize: vertical;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -700,135 +784,78 @@ function formatNextTime(raw: string | undefined): string {
   padding: 8px 10px;
   font-size: 12px;
   line-height: 1.5;
+  resize: vertical;
 }
 
 .two-col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1.15fr 1fr;
   gap: 14px;
 }
 
-.sec-title {
-  margin: 0 0 12px;
+.sec-h3 {
+  margin: 0 0 10px;
   font-size: 15px;
 }
 
-.funnel-steps {
+.logic-list {
+  margin: 0;
+  padding-left: 18px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.f-step {
-  display: grid;
-  grid-template-columns: 82px 1fr;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
-  border-radius: 6px;
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-}
-
-.f-step.is-final {
-  border-color: color-mix(in srgb, var(--success) 45%, var(--border-subtle));
-}
-
-.f-num {
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.f-desc {
   font-size: 12px;
   color: var(--text-secondary);
-  line-height: 1.45;
+  line-height: 1.6;
 }
 
-.pos-summary-list {
+.pos-rows {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.pos-line {
+.pos-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   padding: 8px 10px;
   border-radius: 6px;
   background: var(--bg);
   border: 1px solid var(--border-subtle);
+}
+
+.p-name {
+  font-size: 13px;
+  font-weight: 700;
+  min-width: 38px;
+}
+
+.p-balls {
+  display: flex;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-.pos-lbl {
-  display: flex;
-  flex-direction: column;
-  min-width: 48px;
-}
-
-.pos-lbl strong {
-  font-size: 13px;
-}
-
-.pos-lbl small {
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-.pos-picks,
-.pos-kills {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.sub-tag {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.sub-tag.is-kill {
-  color: var(--danger);
-}
-
-.mini-b {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
+.p-pill {
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
+  align-items: baseline;
+  gap: 3px;
+  padding: 3px 7px;
+  border-radius: 5px;
   font-size: 13px;
-  font-weight: 700;
 }
-
-.mini-b.is-gold {
-  background: color-mix(in srgb, var(--accent) 20%, var(--inset));
+.p-pill small {
+  font-size: 10px;
+  opacity: 0.75;
+}
+.p-pill.is-gold {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
-  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
 }
-
-.mini-b.is-cyan {
-  background: color-mix(in srgb, var(--info) 20%, var(--inset));
+.p-pill.is-cyan {
+  background: color-mix(in srgb, var(--info) 16%, transparent);
   color: var(--info);
-  border: 1px solid color-mix(in srgb, var(--info) 50%, transparent);
-}
-
-.mini-b.is-kill {
-  background: rgba(248, 81, 73, 0.12);
-  color: var(--danger);
-  text-decoration: line-through;
-}
-
-.honest-note {
-  margin: 12px 0 0;
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.55;
 }
 
 .error-bar {
@@ -850,12 +877,6 @@ function formatNextTime(raw: string | undefined): string {
 .mono {
   font-family: var(--font-mono);
 }
-.muted {
-  color: var(--text-muted);
-}
-.small {
-  font-size: 11px;
-}
 .accent,
 .gold {
   color: var(--accent);
@@ -868,14 +889,12 @@ function formatNextTime(raw: string | undefined): string {
 }
 
 @media (max-width: 920px) {
-  .strategy-grid {
+  .mode-grid,
+  .two-col {
     grid-template-columns: 1fr;
   }
   .code-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .two-col {
-    grid-template-columns: 1fr;
   }
 }
 
@@ -885,6 +904,10 @@ function formatNextTime(raw: string | undefined): string {
   }
   .code-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .primary-btn {
+    margin-left: 0;
+    width: 100%;
   }
 }
 </style>

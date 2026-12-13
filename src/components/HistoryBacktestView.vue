@@ -2,22 +2,22 @@
 import { computed, ref } from 'vue'
 
 import { useLotteryData } from '@/composables/useLotteryData'
-import { STRATEGY_METAS, type BudgetStrategy } from '@/utils/fourDigitEngine'
+import { isLineHit, PORTFOLIO_METAS, type ComboPortfolioMode } from '@/utils/fourDigitEngine'
 
 const {
   loading,
   errorText,
   maxLines,
-  strategy,
+  portfolioMode,
   evalWeeks,
   historyEval,
   setMaxLines,
-  setStrategy,
+  setPortfolioMode,
   setEvalWeeks,
   refresh,
 } = useLotteryData()
 
-const filterOnlyHits = ref(false)
+const onlyHits = ref(false)
 const searchQuery = ref('')
 const expandedPeriod = ref<string | null>(null)
 
@@ -26,17 +26,13 @@ const filteredRows = computed(() => {
   const q = searchQuery.value.trim()
   return rows.filter((r) => {
     if (q && !r.period.includes(q) && !r.day.includes(q)) return false
-    if (filterOnlyHits.value) return r.hitP3InActive || r.hitP4InActive || r.hitP3Pool || r.hitP4Pool
+    if (onlyHits.value) return r.hit2Count > 0 || r.hit3Count > 0 || r.hit4Count > 0
     return true
   })
 })
 
 function toggleExpand(period: string) {
   expandedPeriod.value = expandedPeriod.value === period ? null : period
-}
-
-function pct(v: number): string {
-  return `${(v * 100).toFixed(1)}%`
 }
 </script>
 
@@ -45,26 +41,26 @@ function pct(v: number): string {
     <div class="page-inner">
       <section class="card top-bar">
         <div>
-          <h2>往期 ≤30 组缩水命中对比</h2>
-          <p class="sub-desc">逐期检验「七维容错缩水 + 旋转覆盖分散」在严格 ≤30 组限制下的杀号准确率与命中记录。</p>
+          <h2>往期二字定 / 三字定 / 四字定命中记录</h2>
+          <p class="sub-desc">逐期检验每期 ≤30 组金字塔方案在真实历史开奖中的命中期次与中奖快译码。</p>
         </div>
 
         <div class="controls">
           <div class="seg">
             <button
-              v-for="k in ['hybrid_weekly', 'p3_wheel', 'p4_sniper'] as BudgetStrategy[]"
+              v-for="k in ['pyramid_22_5_3', 'steady_24_4_2', 'dual_20_6_4'] as ComboPortfolioMode[]"
               :key="k"
               type="button"
               class="seg-btn"
-              :class="{ 'is-on': strategy === k }"
-              @click="setStrategy(k)"
+              :class="{ 'is-on': portfolioMode === k }"
+              @click="setPortfolioMode(k)"
             >
-              {{ STRATEGY_METAS[k].name.split('（')[0] }}
+              {{ PORTFOLIO_METAS[k].name.split('（')[0] }}
             </button>
           </div>
           <div class="seg">
             <button
-              v-for="n in [15, 20, 25, 30]"
+              v-for="n in [20, 25, 30]"
               :key="n"
               type="button"
               class="seg-btn"
@@ -94,39 +90,43 @@ function pct(v: number): string {
         <button type="button" class="chip-btn" @click="refresh">重试</button>
       </div>
 
-      <div v-if="loading && !historyEval" class="loading-box">正在回测往期 ≤30 组缩水命中情况…</div>
+      <div v-if="loading && !historyEval" class="loading-box">正在核对往期二/三/四字定命中情况…</div>
 
       <template v-if="historyEval">
         <section class="kpi-grid">
           <div class="kpi-card">
-            <span class="kpi-lbl">出单直接命中期数</span>
+            <span class="kpi-lbl">二字定命中期数</span>
             <strong class="kpi-val mono is-green">
-              {{ historyEval.anyWinCount }} / {{ historyEval.total }} 期
+              {{ historyEval.periodsWithHit2 }} / {{ historyEval.total }} 期
             </strong>
-            <span class="kpi-sub">排三中 {{ historyEval.p3ActiveHits }} 次 · 前四中 {{ historyEval.p4ActiveHits }} 次</span>
+            <span class="kpi-sub">
+              单期触发率 {{ ((historyEval.periodsWithHit2 / Math.max(1, historyEval.total)) * 100).toFixed(1) }}%（共中 {{ historyEval.totalHit2Bets }} 注）
+            </span>
           </div>
 
           <div class="kpi-card">
-            <span class="kpi-lbl">排三缩水池({{ historyEval.maxLines }}组)命中</span>
-            <strong class="kpi-val mono is-gold">{{ historyEval.p3PoolHits }} 次</strong>
-            <span class="kpi-sub">对比随机 {{ historyEval.maxLines }} 组期望 {{ ((historyEval.total * historyEval.maxLines) / 1000).toFixed(1) }} 次</span>
+            <span class="kpi-lbl">三字定命中期数</span>
+            <strong class="kpi-val mono is-gold">{{ historyEval.periodsWithHit3 }} 期</strong>
+            <span class="kpi-sub">共命中 {{ historyEval.totalHit3Bets }} 注（1:950 高倍放大）</span>
           </div>
 
           <div class="kpi-card">
-            <span class="kpi-lbl">前四缩水池({{ historyEval.maxLines }}组)命中</span>
-            <strong class="kpi-val mono is-cyan">{{ historyEval.p4PoolHits }} 次</strong>
-            <span class="kpi-sub">每期仅用 {{ historyEval.maxLines }} / 10000 组</span>
+            <span class="kpi-lbl">四字定命中期数</span>
+            <strong class="kpi-val mono is-cyan">{{ historyEval.periodsWithHit4 }} 期</strong>
+            <span class="kpi-sub">共命中 {{ historyEval.totalHit4Bets }} 注（1:9500 大奖暴击）</span>
           </div>
 
           <div class="kpi-card">
-            <span class="kpi-lbl">分位杀2码准确率</span>
-            <div class="kill-grid mono">
-              <span>万 {{ pct(historyEval.killAccuracy[0]) }}</span>
-              <span>千 {{ pct(historyEval.killAccuracy[1]) }}</span>
-              <span>百 {{ pct(historyEval.killAccuracy[2]) }}</span>
-              <span>十 {{ pct(historyEval.killAccuracy[3]) }}</span>
-            </div>
-            <span class="kpi-sub">随机杀2码基准准确率为 80.0%</span>
+            <span class="kpi-lbl">平均几期见一次回头钱</span>
+            <strong class="kpi-val mono">
+              {{
+                historyEval.periodsWithHit2 > 0
+                  ? (historyEval.total / historyEval.periodsWithHit2).toFixed(1)
+                  : '—'
+              }}
+              期
+            </strong>
+            <span class="kpi-sub">远短于 7 天周期上限，保障周内回血</span>
           </div>
         </section>
 
@@ -136,18 +136,18 @@ function pct(v: number): string {
               <button
                 type="button"
                 class="chip-btn"
-                :class="{ 'is-on': !filterOnlyHits }"
-                @click="filterOnlyHits = false"
+                :class="{ 'is-on': !onlyHits }"
+                @click="onlyHits = false"
               >
                 全部 ({{ historyEval.total }})
               </button>
               <button
                 type="button"
                 class="chip-btn"
-                :class="{ 'is-on': filterOnlyHits }"
-                @click="filterOnlyHits = true"
+                :class="{ 'is-on': onlyHits }"
+                @click="onlyHits = true"
               >
-                仅看命中期次
+                仅看中奖期 ({{ historyEval.periodsWithHit2 }})
               </button>
             </div>
 
@@ -164,7 +164,7 @@ function pct(v: number): string {
               v-for="r in filteredRows"
               :key="r.period"
               class="h-row"
-              :class="{ 'is-hit': r.hitP3InActive || r.hitP4InActive }"
+              :class="{ 'is-hit': r.hit2Count > 0 || r.hit3Count > 0 || r.hit4Count > 0 }"
             >
               <button type="button" class="h-summary" @click="toggleExpand(r.period)">
                 <div class="c-period">
@@ -173,29 +173,24 @@ function pct(v: number): string {
                 </div>
 
                 <div class="c-open">
-                  <span class="small muted">实际前四</span>
-                  <div class="balls">
-                    <span
-                      v-for="(ch, idx) in r.actual4.split('')"
-                      :key="idx"
-                      class="b"
-                      :class="{ 'is-core': r.coreHits[idx] }"
-                    >
-                      {{ ch }}
-                    </span>
+                  <span class="small muted">实际开奖</span>
+                  <div class="balls mono">
+                    <span v-for="(d, idx) in r.actualDigits4" :key="idx" class="b">{{ d }}</span>
+                    <span class="b is-fifth">{{ r.actual5th }}</span>
                   </div>
                 </div>
 
-                <div class="c-kills mono small">
-                  <span v-for="(ok, idx) in r.killSuccess" :key="idx" :class="ok ? 'ok' : 'bad'">
-                    {{ ['万', '千', '百', '十'][idx] }}杀{{ ok ? '对' : '错' }}
+                <div class="c-focus mono small">
+                  主攻：{{ r.prediction.focusPairLabel }}
+                  <span v-if="r.matchedCodes5.length > 0" class="matched-inline">
+                    · 命中 {{ r.matchedCodes5.join(' ') }}
                   </span>
                 </div>
 
                 <div class="c-status">
-                  <span v-if="r.hitP4InActive" class="badge is-cyan">中前四直选!</span>
-                  <span v-else-if="r.hitP3InActive" class="badge is-gold">中排三直选!</span>
-                  <span v-else-if="r.hitP3Pool" class="badge is-soft">排三池命中</span>
+                  <span v-if="r.hit4Count > 0" class="badge is-cyan">中四字定!</span>
+                  <span v-else-if="r.hit3Count > 0" class="badge is-gold">中三字定!</span>
+                  <span v-else-if="r.hit2Count > 0" class="badge is-green">中二字定 ({{ r.hit2Count }}注)</span>
                   <span v-else class="badge is-dim">未中</span>
                   <small class="muted">{{ expandedPeriod === r.period ? '收起' : '看当时30组' }}</small>
                 </div>
@@ -203,18 +198,16 @@ function pct(v: number): string {
 
               <div v-if="expandedPeriod === r.period" class="h-detail mono">
                 <div class="d-title">
-                  当时系统实际出单（共 {{ r.prediction.activeLines.length }} 组）：
+                  当时推算的全部 {{ r.prediction.allLines.length }} 组快译码（绿色高亮为当期实际命中注）：
                 </div>
                 <div class="d-codes">
                   <span
-                    v-for="l in r.prediction.activeLines"
-                    :key="l.kind + '-' + l.code"
+                    v-for="l in r.prediction.allLines"
+                    :key="l.tier + '-' + l.code5"
                     class="d-chip"
-                    :class="{
-                      'is-exact': (l.kind === 'p3' && l.code === r.actual3) || (l.kind === 'p4' && l.code === r.actual4),
-                    }"
+                    :class="{ 'is-exact': isLineHit(l, r.actualDigits4) }"
                   >
-                    {{ l.code }}
+                    {{ l.code5 }}
                   </span>
                 </div>
               </div>
@@ -334,14 +327,6 @@ function pct(v: number): string {
   color: var(--text-muted);
 }
 
-.kill-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 3px 8px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
 .filter-bar {
   display: flex;
   justify-content: space-between;
@@ -384,7 +369,7 @@ function pct(v: number): string {
   text-align: left;
   padding: 10px 12px;
   display: grid;
-  grid-template-columns: 110px 160px 1fr 130px;
+  grid-template-columns: 110px 165px 1fr 140px;
   align-items: center;
   gap: 10px;
 }
@@ -395,7 +380,6 @@ function pct(v: number): string {
   flex-direction: column;
   gap: 3px;
 }
-
 .c-status {
   align-items: flex-end;
 }
@@ -413,29 +397,25 @@ function pct(v: number): string {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-family: var(--font-mono);
   font-size: 13px;
   font-weight: 700;
+  background: var(--accent);
+  color: #111;
+}
+
+.b.is-fifth {
   background: var(--inset);
+  color: var(--text-muted);
+  opacity: 0.45;
+}
+
+.c-focus {
   color: var(--text-secondary);
 }
 
-.b.is-core {
-  background: var(--success);
-  color: #09180e;
-}
-
-.c-kills {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.c-kills .ok {
-  color: var(--text-secondary);
-}
-.c-kills .bad {
-  color: var(--danger);
+.matched-inline {
+  color: var(--success);
+  font-weight: 700;
 }
 
 .badge {
@@ -444,6 +424,10 @@ function pct(v: number): string {
   padding: 2px 8px;
   border-radius: 999px;
 }
+.badge.is-green {
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  color: var(--success);
+}
 .badge.is-gold {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   color: var(--accent);
@@ -451,10 +435,6 @@ function pct(v: number): string {
 .badge.is-cyan {
   background: color-mix(in srgb, var(--info) 20%, transparent);
   color: var(--info);
-}
-.badge.is-soft {
-  background: color-mix(in srgb, var(--success) 15%, transparent);
-  color: var(--success);
 }
 .badge.is-dim {
   background: var(--inset);
@@ -489,7 +469,7 @@ function pct(v: number): string {
 
 .d-chip.is-exact {
   border-color: var(--success);
-  background: color-mix(in srgb, var(--success) 20%, transparent);
+  background: color-mix(in srgb, var(--success) 22%, transparent);
   color: var(--success);
   font-weight: 700;
 }

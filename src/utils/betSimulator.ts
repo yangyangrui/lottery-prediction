@@ -1,53 +1,78 @@
 import type { PlwRecord } from '@/api/history'
 import {
-  STRATEGY_METAS,
-  type BudgetStrategy,
-  type HistoryEvalRow,
-  type HistoryEvalSummary,
+  isLineHit,
+  PORTFOLIO_METAS,
+  type ComboPortfolioMode,
+  type PositionedBetLine,
+  type PyramidHistoryRow,
+  type PyramidHistorySummary,
 } from '@/utils/fourDigitEngine'
 
-/** 7天周期倍投节奏（组数始终 <=30 不变，仅调整单组倍数） */
-export type StakePace = 'flat' | 'gentle_step'
+/**
+ * 7天周期分层资金管理节奏：
+ * 核心原则：组数始终 <=30 不变；
+ * 仅对【二字定】做温和保盈追倍，【三字定 & 四字定】全程保持 1 倍最小成本平挂（绝不翻倍烧钱！）
+ */
+export type StakePace = 'smart_tiered' | 'gentle_tiered' | 'flat_all'
 
-export const STAKE_PACES: Record<
-  StakePace,
-  { id: StakePace; name: string; multipliers: readonly [number, number, number, number, number, number, number]; desc: string }
-> = {
-  flat: {
-    id: 'flat',
-    name: '全程平投（最小成本）',
-    multipliers: [1, 1, 1, 1, 1, 1, 1],
-    desc: '第1~7天全部1倍投入，成本最低、风险极小',
+export interface StakePaceMeta {
+  id: StakePace
+  name: string
+  /** 二字定第 1..7 天倍数 */
+  m2: readonly [number, number, number, number, number, number, number]
+  /** 三字定 & 四字定第 1..7 天倍数（恒 1 倍） */
+  m34: readonly [number, number, number, number, number, number, number]
+  desc: string
+}
+
+export const STAKE_PACES: Record<StakePace, StakePaceMeta> = {
+  smart_tiered: {
+    id: 'smart_tiered',
+    name: '分层智能保盈（推荐 · 二字定1-1-1-2-3-4-6倍 / 三四字恒1倍）',
+    m2: [1, 1, 1, 2, 3, 4, 6],
+    m34: [1, 1, 1, 1, 1, 1, 1],
+    desc: '前3天1倍平打；若未中，第4~7天仅对二字定温和加倍，确保第1~7天任意一天中出二字定都能覆盖整周全部成本并净赚，三/四字定全程1倍平挂不浪费本金。',
   },
-  gentle_step: {
-    id: 'gentle_step',
-    name: '后程温和保盈（1-1-1-1-2-2-2倍）',
-    multipliers: [1, 1, 1, 1, 2, 2, 2],
-    desc: '前4天1倍试探，若未中后3天2倍，确保第5~7天命中排三也能覆盖整周成本并净赚',
+  gentle_tiered: {
+    id: 'gentle_tiered',
+    name: '轻度分层追盈（二字定1-1-1-2-2-3-4倍 / 三四字恒1倍）',
+    m2: [1, 1, 1, 2, 2, 3, 4],
+    m34: [1, 1, 1, 1, 1, 1, 1],
+    desc: '进一步压低单周极端最大投入，前5天内命中二字定即盈利。',
+  },
+  flat_all: {
+    id: 'flat_all',
+    name: '全程1倍平投（永不加倍）',
+    m2: [1, 1, 1, 1, 1, 1, 1],
+    m34: [1, 1, 1, 1, 1, 1, 1],
+    desc: '每天固定1倍投入，前3天命中二字定即盈利，依靠三字定/四字定爆发拉升总收益。',
   },
 }
 
 /** 7天周期内单日执行记录 */
 export interface WeekDayStep {
-  dayIndex: number // 1..7
+  dayIndex: number
   period: string
   day: string
-  actual3: string
-  actual4: string
+  actual4Str: string
   skippedByTakeProfit: boolean
-  multiplier: number
-  p3Lines: number
-  p4Lines: number
+  m2: number
+  m34: number
+  n2: number
+  n3: number
+  n4: number
   totalLines: number
   cost: number
   prize: number
   dayProfit: number
   weekCumProfit: number
-  hitP3: boolean
-  hitP4: boolean
+  hit2Count: number
+  hit3Count: number
+  hit4Count: number
+  matchedCodes5: string[]
 }
 
-/** 单个 7天（一周）周期汇总 */
+/** 单周（7期）汇总 */
 export interface WeeklyCycleSummary {
   weekIndex: number
   label: string
@@ -59,18 +84,22 @@ export interface WeeklyCycleSummary {
   weekPrize: number
   weekProfit: number
   profitable: boolean
-  hitP3Count: number
-  hitP4Count: number
+  hit2Total: number
+  hit3Total: number
+  hit4Total: number
   days: WeekDayStep[]
 }
 
 /** 多周 7天周期模拟总报告 */
 export interface WeeklySimReport {
-  strategy: BudgetStrategy
+  mode: ComboPortfolioMode
   maxLines: number
+  /** 基础单组金额（元，如 1元 或 2元） */
   unitPrice: number
-  p3PrizePerUnit: number
-  p4PrizePerUnit: number
+  /** 赔率倍数（1元中多少元，常见 95 / 950 / 9500 或 97 / 970 / 9700） */
+  odds2: number
+  odds3: number
+  odds4: number
   pace: StakePace
   stopOnWeekProfit: boolean
   totalWeeks: number
@@ -82,37 +111,30 @@ export interface WeeklySimReport {
   totalPrize: number
   netProfit: number
   roi: number
-  /** 最新的一周在前 */
+  hit2Total: number
+  hit3Total: number
+  hit4Total: number
   weeksNewestFirst: WeeklyCycleSummary[]
-  /** 按期累计资金曲线（旧 -> 新） */
   curvePoints: Array<{ period: string; cumProfit: number; dayProfit: number }>
 }
 
-/** 按单注金额（基准2元）给出排三与前四默认奖金 */
-export function defaultPrizesForUnit(unitPrice: number) {
-  return {
-    p3Prize: Number(((1040 * unitPrice) / 2).toFixed(2)),
-    p4Prize: Number(((10000 * unitPrice) / 2).toFixed(2)),
-  }
-}
-
 /**
- * 将历史回测记录按每 7 期（1周）切分，模拟「每期 <=30 组 + 7天周期止盈」实战表现
+ * 按每 7 期（1周）切分历史数据，运行「二字定+三字定+四字定 (<=30组) 分层止盈」实战回测
  */
-export function runWeeklyCycleSim(
-  evalSummary: HistoryEvalSummary,
+export function runWeeklyPyramidSim(
+  evalSummary: PyramidHistorySummary,
   options: {
     unitPrice: number
-    p3PrizePerUnit: number
-    p4PrizePerUnit: number
+    odds2: number
+    odds3: number
+    odds4: number
     pace: StakePace
     stopOnWeekProfit: boolean
   },
 ): WeeklySimReport {
-  const chronoRows: HistoryEvalRow[] = [...evalSummary.rowsNewestFirst].reverse()
-  const mults = STAKE_PACES[options.pace].multipliers
+  const chronoRows: PyramidHistoryRow[] = [...evalSummary.rowsNewestFirst].reverse()
+  const paceCfg = STAKE_PACES[options.pace]
 
-  // 从旧到新每 7 期切分为一周（优先保证最近几周完整对齐）
   const remainder = chronoRows.length % 7
   const aligned = remainder === 0 ? chronoRows : chronoRows.slice(remainder)
 
@@ -121,6 +143,9 @@ export function runWeeklyCycleSim(
   let globalCumProfit = 0
   let totalCost = 0
   let totalPrize = 0
+  let hit2Total = 0
+  let hit3Total = 0
+  let hit4Total = 0
 
   const numWeeks = Math.floor(aligned.length / 7)
   for (let w = 0; w < numWeeks; w += 1) {
@@ -130,8 +155,9 @@ export function runWeeklyCycleSim(
     let weekCumProfit = 0
     let stoppedEarlyOnDay: number | null = null
     let activeDays = 0
-    let hitP3Count = 0
-    let hitP4Count = 0
+    let wkH2 = 0
+    let wkH3 = 0
+    let wkH4 = 0
     const days: WeekDayStep[] = []
 
     for (let d = 0; d < 7; d += 1) {
@@ -143,19 +169,22 @@ export function runWeeklyCycleSim(
           dayIndex: d + 1,
           period: row.period,
           day: row.day,
-          actual3: row.actual3,
-          actual4: row.actual4,
+          actual4Str: row.actual4Str,
           skippedByTakeProfit: true,
-          multiplier: 0,
-          p3Lines: 0,
-          p4Lines: 0,
+          m2: 0,
+          m34: 0,
+          n2: 0,
+          n3: 0,
+          n4: 0,
           totalLines: 0,
           cost: 0,
           prize: 0,
           dayProfit: 0,
           weekCumProfit,
-          hitP3: false,
-          hitP4: false,
+          hit2Count: 0,
+          hit3Count: 0,
+          hit4Count: 0,
+          matchedCodes5: [],
         })
         curvePoints.push({
           period: row.period,
@@ -166,23 +195,30 @@ export function runWeeklyCycleSim(
       }
 
       activeDays += 1
-      const m = mults[d]
-      const p3Lines = row.prediction.funnel.p3LineCount
-      const p4Lines = row.prediction.funnel.p4LineCount
-      const totalLines = row.prediction.activeLines.length
+      const m2 = paceCfg.m2[d]
+      const m34 = paceCfg.m34[d]
+      const n2 = row.prediction.lines2.length
+      const n3 = row.prediction.lines3.length
+      const n4 = row.prediction.lines4.length
+      const totalLines = n2 + n3 + n4
 
-      const cost = Number((totalLines * options.unitPrice * m).toFixed(2))
-      let prize = 0
-      if (row.hitP3InActive) {
-        prize += options.p3PrizePerUnit * m
-        hitP3Count += 1
-      }
-      if (row.hitP4InActive) {
-        prize += options.p4PrizePerUnit * m
-        hitP4Count += 1
-      }
-      prize = Number(prize.toFixed(2))
+      const cost = Number(((n2 * m2 + (n3 + n4) * m34) * options.unitPrice).toFixed(2))
+      const prize = Number(
+        (
+          (row.hit2Count * options.odds2 * m2 +
+            row.hit3Count * options.odds3 * m34 +
+            row.hit4Count * options.odds4 * m34) *
+          options.unitPrice
+        ).toFixed(2),
+      )
       const dayProfit = Number((prize - cost).toFixed(2))
+
+      wkH2 += row.hit2Count
+      wkH3 += row.hit3Count
+      wkH4 += row.hit4Count
+      hit2Total += row.hit2Count
+      hit3Total += row.hit3Count
+      hit4Total += row.hit4Count
 
       weekCost = Number((weekCost + cost).toFixed(2))
       weekPrize = Number((weekPrize + prize).toFixed(2))
@@ -200,19 +236,22 @@ export function runWeeklyCycleSim(
         dayIndex: d + 1,
         period: row.period,
         day: row.day,
-        actual3: row.actual3,
-        actual4: row.actual4,
+        actual4Str: row.actual4Str,
         skippedByTakeProfit: false,
-        multiplier: m,
-        p3Lines,
-        p4Lines,
+        m2,
+        m34,
+        n2,
+        n3,
+        n4,
         totalLines,
         cost,
         prize,
         dayProfit,
         weekCumProfit,
-        hitP3: row.hitP3InActive,
-        hitP4: row.hitP4InActive,
+        hit2Count: row.hit2Count,
+        hit3Count: row.hit3Count,
+        hit4Count: row.hit4Count,
+        matchedCodes5: row.matchedCodes5,
       })
 
       curvePoints.push({
@@ -233,8 +272,9 @@ export function runWeeklyCycleSim(
       weekPrize,
       weekProfit: weekCumProfit,
       profitable: weekCumProfit > 0,
-      hitP3Count,
-      hitP4Count,
+      hit2Total: wkH2,
+      hit3Total: wkH3,
+      hit4Total: wkH4,
       days,
     })
   }
@@ -245,11 +285,12 @@ export function runWeeklyCycleSim(
   const weekCosts = weeksChrono.map((w) => w.weekCost)
 
   return {
-    strategy: evalSummary.strategy,
+    mode: evalSummary.mode,
     maxLines: evalSummary.maxLines,
     unitPrice: options.unitPrice,
-    p3PrizePerUnit: options.p3PrizePerUnit,
-    p4PrizePerUnit: options.p4PrizePerUnit,
+    odds2: options.odds2,
+    odds3: options.odds3,
+    odds4: options.odds4,
     pace: options.pace,
     stopOnWeekProfit: options.stopOnWeekProfit,
     totalWeeks,
@@ -261,34 +302,38 @@ export function runWeeklyCycleSim(
     totalPrize,
     netProfit,
     roi: totalCost > 0 ? netProfit / totalCost : 0,
+    hit2Total,
+    hit3Total,
+    hit4Total,
     weeksNewestFirst: [...weeksChrono].reverse(),
     curvePoints,
   }
 }
 
-/** 用户手动记入的 <=30 组实战模拟单 */
+/** 用户手动保存的 <=30 组二/三/四字定实战单 */
 export interface UserSimTicket {
   id: string
   createdAt: string
   targetPeriod: string
-  strategyName: string
-  /** 前三位直选号码列表（3位） */
-  p3Codes: string[]
-  /** 前四位直选号码列表（4位） */
-  p4Codes: string[]
+  modeName: string
+  lines: PositionedBetLine[]
   totalLines: number
   unitPrice: number
-  p3Prize: number
-  p4Prize: number
+  /** 二字定倍数（如处于周内第几天追盈） */
+  m2: number
+  odds2: number
+  odds3: number
+  odds4: number
   cost: number
 }
 
 export interface SettledSimTicket extends UserSimTicket {
   status: 'pending' | 'won' | 'lost'
-  actual3?: string
-  actual4?: string
-  hitP3: boolean
-  hitP4: boolean
+  actual4Str?: string
+  matchedCodes5: string[]
+  hit2Count: number
+  hit3Count: number
+  hit4Count: number
   prize: number
   profit: number
 }
@@ -302,33 +347,56 @@ export function settleUserTicket(
     return {
       ...ticket,
       status: 'pending',
-      hitP3: false,
-      hitP4: false,
+      matchedCodes5: [],
+      hit2Count: 0,
+      hit3Count: 0,
+      hit4Count: 0,
       prize: 0,
       profit: 0,
     }
   }
 
-  const [w, q, b, s] = rec.digits
-  const actual3 = `${w}${q}${b}`
-  const actual4 = `${w}${q}${b}${s}`
+  const actual4: readonly [number, number, number, number] = [
+    rec.digits[0],
+    rec.digits[1],
+    rec.digits[2],
+    rec.digits[3],
+  ]
 
-  const p3Matched = (ticket.p3Codes ?? []).filter((c) => c === actual3).length
-  const p4Matched = (ticket.p4Codes ?? []).filter((c) => c === actual4).length
+  let hit2Count = 0
+  let hit3Count = 0
+  let hit4Count = 0
+  const matchedCodes5: string[] = []
 
-  const prize = Number((p3Matched * ticket.p3Prize + p4Matched * ticket.p4Prize).toFixed(2))
+  for (const l of ticket.lines ?? []) {
+    if (isLineHit(l, actual4)) {
+      matchedCodes5.push(l.code5)
+      if (l.tier === 2) hit2Count += 1
+      else if (l.tier === 3) hit3Count += 1
+      else if (l.tier === 4) hit4Count += 1
+    }
+  }
+
+  const m2 = ticket.m2 || 1
+  const prize = Number(
+    (
+      (hit2Count * ticket.odds2 * m2 + hit3Count * ticket.odds3 + hit4Count * ticket.odds4) *
+      ticket.unitPrice
+    ).toFixed(2),
+  )
   const profit = Number((prize - ticket.cost).toFixed(2))
 
   return {
     ...ticket,
     status: prize > 0 ? 'won' : 'lost',
-    actual3,
-    actual4,
-    hitP3: p3Matched > 0,
-    hitP4: p4Matched > 0,
+    actual4Str: actual4.join(''),
+    matchedCodes5,
+    hit2Count,
+    hit3Count,
+    hit4Count,
     prize,
     profit,
   }
 }
 
-export { STRATEGY_METAS }
+export { PORTFOLIO_METAS }

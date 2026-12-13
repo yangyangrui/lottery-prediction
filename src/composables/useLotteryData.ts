@@ -2,22 +2,22 @@ import { computed, readonly, shallowRef } from 'vue'
 
 import { fetchRecentPlwHistory, type PlwRecord } from '@/api/history'
 import {
-  evaluateHistoryLowCost,
-  predictLowCostLines,
-  type BudgetStrategy,
+  evaluatePyramidHistory,
+  predictPyramidLines,
+  type ComboPortfolioMode,
 } from '@/utils/fourDigitEngine'
 
-const CACHE_KEY = 'plw_recent_history_v2'
+const CACHE_KEY = 'plw_recent_history_v3'
 const CACHE_TTL_MS = 5 * 60 * 1000
 
 const records = shallowRef<PlwRecord[]>([])
 const loading = shallowRef(false)
 const errorText = shallowRef('')
 
-/** 每期组数硬上限：默认 30 组，支持 15 / 20 / 25 / 30（绝不超过 30） */
+/** 每期总组数上限：默认 30 组（可选 20 / 25 / 30，绝不超过 30） */
 const maxLines = shallowRef<number>(30)
-/** 低成本盈利策略 */
-const strategy = shallowRef<BudgetStrategy>('hybrid_weekly')
+/** 二字定 + 三字定 + 四字定 组合配比模式 */
+const portfolioMode = shallowRef<ComboPortfolioMode>('pyramid_22_5_3')
 /** 历史实测周数（8周=56期 / 12周=84期 / 20周=140期） */
 const evalWeeks = shallowRef<number>(12)
 const initialized = shallowRef(false)
@@ -79,26 +79,25 @@ const chronological = computed(() => [...records.value].reverse())
 
 const nextPrediction = computed(() => {
   if (chronological.value.length < 20) return null
-  return predictLowCostLines(chronological.value, maxLines.value, strategy.value)
+  return predictPyramidLines(chronological.value, maxLines.value, portfolioMode.value)
 })
 
 const historyEval = computed(() => {
   if (records.value.length < 60) return null
-  return evaluateHistoryLowCost(
+  return evaluatePyramidHistory(
     records.value,
     evalWeeks.value * 7,
     maxLines.value,
-    strategy.value,
+    portfolioMode.value,
   )
 })
 
 function setMaxLines(n: number) {
-  const clamped = Math.max(10, Math.min(30, Math.trunc(n)))
-  maxLines.value = clamped
+  maxLines.value = Math.max(15, Math.min(30, Math.trunc(n)))
 }
 
-function setStrategy(s: BudgetStrategy) {
-  strategy.value = s
+function setPortfolioMode(m: ComboPortfolioMode) {
+  portfolioMode.value = m
 }
 
 function setEvalWeeks(w: number) {
@@ -116,12 +115,12 @@ export function useLotteryData() {
     loading: readonly(loading),
     errorText: readonly(errorText),
     maxLines: readonly(maxLines),
-    strategy: readonly(strategy),
+    portfolioMode: readonly(portfolioMode),
     evalWeeks: readonly(evalWeeks),
     nextPrediction,
     historyEval,
     setMaxLines,
-    setStrategy,
+    setPortfolioMode,
     setEvalWeeks,
     refresh: () => loadHistory(true),
   }
