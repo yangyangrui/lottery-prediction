@@ -1,4 +1,4 @@
-import { computed, readonly, shallowRef } from 'vue'
+import { computed, readonly, shallowRef, watch } from 'vue'
 
 import { fetchRecentPlwHistory, type PlwRecord } from '@/api/history'
 import { runFlatWeeklySim, type OddsTable } from '@/utils/betSimulator'
@@ -16,6 +16,7 @@ import {
 } from '@/utils/fourDigitEngine'
 
 const CACHE_KEY = 'plw_recent_history_v5'
+const SETTINGS_KEY = 'plw_sim_settings_v5'
 const CACHE_TTL_MS = 5 * 60 * 1000
 const MAX_EVAL = 245
 
@@ -28,20 +29,91 @@ function cloneTiers(src: Record<Tier, TierBudget>): Record<Tier, TierBudget> {
   }
 }
 
+interface PersistedSettings {
+  tiers: Record<Tier, TierBudget>
+  codesPerPos: number
+  luck: number
+  seed: number
+  factors: FactorSwitches
+  evalWeeks: number
+  unitPrice: number
+  odds: OddsTable
+  bankroll: number
+}
+
+function loadSavedSettings(): Partial<PersistedSettings> {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Partial<PersistedSettings>
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+const saved = loadSavedSettings()
+
 const records = shallowRef<PlwRecord[]>([])
 const loading = shallowRef(false)
 const errorText = shallowRef('')
 const initialized = shallowRef(false)
 
-const tiers = shallowRef<Record<Tier, TierBudget>>(cloneTiers(DEFAULT_TIERS))
-const codesPerPos = shallowRef(4)
-const luck = shallowRef(0.45)
-const seed = shallowRef(1)
-const factors = shallowRef<FactorSwitches>({ ...DEFAULT_FACTORS })
-const evalWeeks = shallowRef(8)
-const unitPrice = shallowRef(2)
-const odds = shallowRef<OddsTable>({ 2: 95, 3: 950, 4: 9500, 5: 50000 })
-const bankroll = shallowRef(2000)
+const tiers = shallowRef<Record<Tier, TierBudget>>(
+  saved.tiers ? cloneTiers({ ...DEFAULT_TIERS, ...saved.tiers }) : cloneTiers(DEFAULT_TIERS),
+)
+const codesPerPos = shallowRef(
+  typeof saved.codesPerPos === 'number' && saved.codesPerPos >= 3 && saved.codesPerPos <= 5
+    ? saved.codesPerPos
+    : 4,
+)
+const luck = shallowRef(
+  typeof saved.luck === 'number' && saved.luck >= 0 && saved.luck <= 1 ? saved.luck : 0.45,
+)
+const seed = shallowRef(
+  typeof saved.seed === 'number' && Number.isFinite(saved.seed) && saved.seed >= 1
+    ? Math.trunc(saved.seed)
+    : 1,
+)
+const factors = shallowRef<FactorSwitches>(
+  saved.factors ? { ...DEFAULT_FACTORS, ...saved.factors } : { ...DEFAULT_FACTORS },
+)
+const evalWeeks = shallowRef(
+  typeof saved.evalWeeks === 'number' && saved.evalWeeks >= 1 && saved.evalWeeks <= 35
+    ? Math.trunc(saved.evalWeeks)
+    : 8,
+)
+const unitPrice = shallowRef(
+  typeof saved.unitPrice === 'number' && saved.unitPrice > 0 ? saved.unitPrice : 2,
+)
+const DEFAULT_ODDS: OddsTable = { 2: 95, 3: 950, 4: 9500, 5: 50000 }
+const odds = shallowRef<OddsTable>(saved.odds ? { ...DEFAULT_ODDS, ...saved.odds } : { ...DEFAULT_ODDS })
+const bankroll = shallowRef(
+  typeof saved.bankroll === 'number' && saved.bankroll > 0 ? saved.bankroll : 2000,
+)
+
+watch(
+  [tiers, codesPerPos, luck, seed, factors, evalWeeks, unitPrice, odds, bankroll],
+  () => {
+    try {
+      const payload: PersistedSettings = {
+        tiers: tiers.value,
+        codesPerPos: codesPerPos.value,
+        luck: luck.value,
+        seed: seed.value,
+        factors: factors.value,
+        evalWeeks: evalWeeks.value,
+        unitPrice: unitPrice.value,
+        odds: odds.value,
+        bankroll: bankroll.value,
+      }
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload))
+    } catch {
+      // ignore storage quota error
+    }
+  },
+  { deep: true },
+)
 
 function readCache(): PlwRecord[] | null {
   try {
@@ -253,6 +325,10 @@ export function useLotteryData() {
     },
     reroll: () => {
       seed.value += 1
+    },
+    setSeed: (s: number) => {
+      const safe = Math.max(1, Math.min(999999, Math.trunc(s || 1)))
+      seed.value = safe
     },
     setEvalWeeks: (w: number) => {
       evalWeeks.value = Math.max(1, Math.min(35, Math.trunc(w || 1)))

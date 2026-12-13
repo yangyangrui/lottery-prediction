@@ -18,8 +18,14 @@ const {
   setCodesPerPos,
   setLuck,
   reroll,
+  setSeed,
   resetDefaults,
 } = useLotteryData()
+
+const seedModel = computed({
+  get: () => seed.value,
+  set: (v: number) => setSeed(Number(v) || 1),
+})
 
 const FACTOR_ITEMS: Array<{ key: keyof FactorSwitches; label: string; tip: string }> = [
   { key: 'omissionRevert', label: '欠出遗漏', tip: '45期欠出均值回归 + 5~20期黄金遗漏回补' },
@@ -136,7 +142,11 @@ function onCountInput(tier: Tier, event: Event) {
       <input v-model.number="luckPct" type="range" min="0" max="100" step="5" class="luck-range" />
       <span class="luck-val mono">{{ luckPct }}%</span>
       <span class="luck-txt">{{ luckLabel }}</span>
-      <button type="button" class="shake-btn" @click="reroll">🎲 摇一摇（第 {{ seed }} 次）</button>
+      <label class="seed-field">
+        <span>种子#</span>
+        <input v-model.number="seedModel" type="number" min="1" max="999999" step="1" class="field-input seed-in" />
+      </label>
+      <button type="button" class="shake-btn" @click="reroll">🎲 摇一摇</button>
     </div>
   </div>
 </template>
@@ -309,6 +319,19 @@ function onCountInput(tier: Tier, event: Event) {
 .luck-txt {
   font-size: 12px;
   color: var(--text-muted);
+}
+.seed-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.seed-in {
+  width: 66px;
+  padding: 4px 6px;
+  font-size: 12px;
+  text-align: center;
 }
 .shake-btn {
   padding: 5px 12px;
