@@ -540,3 +540,44 @@ export function buildBacktestRow(
     randomMatched,
   }
 }
+
+export interface WinningSeedHit {
+  seed: number
+  bestTier: Tier
+  hitCount: number
+  matchedCodes: string[]
+}
+
+/**
+ * 在最近一期已开奖记录上扫描种子 1..maxSeed，找出当期命中的种子（大奖优先）
+ */
+export function findWinningSeedsForDraw(
+  detailsBeforeDraw: PositionDetail[],
+  settings: MixedSettings,
+  draw: PlwRecord,
+  maxSeed = 200,
+  limit = 10,
+): WinningSeedHit[] {
+  const hits: WinningSeedHit[] = []
+  const actual5 = draw.digits
+
+  for (let s = 1; s <= maxSeed; s += 1) {
+    const pred = buildMixedPrediction(detailsBeforeDraw, { ...settings, seed: s }, draw.period)
+    const matched = pred.lines.filter((l) => isLineHit(l, actual5))
+    if (matched.length === 0) continue
+
+    let bestTier: Tier = 2
+    for (const l of matched) {
+      if (l.tier > bestTier) bestTier = l.tier
+    }
+    hits.push({
+      seed: s,
+      bestTier,
+      hitCount: matched.length,
+      matchedCodes: matched.map((l) => (l.tier === 5 ? l.code5 : l.code4)),
+    })
+  }
+
+  hits.sort((a, b) => b.bestTier - a.bestTier || b.hitCount - a.hitCount || a.seed - b.seed)
+  return hits.slice(0, limit)
+}

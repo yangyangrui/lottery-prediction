@@ -11,6 +11,7 @@ const {
   seed,
   factors,
   odds,
+  latestWinningSeeds,
   toggleTier,
   setTierCount,
   setTierMult,
@@ -20,6 +21,7 @@ const {
   setLuck,
   reroll,
   setSeed,
+  expandSeedScan,
   persistNow,
   resetDefaults,
 } = useLotteryData()
@@ -181,6 +183,34 @@ function onMultInput(tier: Tier, event: Event) {
         <input v-model.number="seedModel" type="number" min="1" max="999999" step="1" class="field-input seed-in" />
       </label>
       <button type="button" class="shake-btn" @click="reroll">🎲 摇一摇</button>
+    </div>
+
+    <!-- 最新已开奖期命中的种子码（大奖优先） -->
+    <div v-if="latestWinningSeeds.period" class="row seed-hits-row">
+      <span class="lbl">上期({{ latestWinningSeeds.period }})命中种子</span>
+      <div v-if="latestWinningSeeds.hits.length > 0" class="seed-chips">
+        <button
+          v-for="item in latestWinningSeeds.hits"
+          :key="item.seed"
+          type="button"
+          class="seed-hit-chip mono"
+          :class="[`is-t${item.bestTier}`, { 'is-curr': seed === item.seed }]"
+          :title="`第 ${latestWinningSeeds.period} 期命中：${item.matchedCodes.join(' ')}（点击切换此种子）`"
+          @click="setSeed(item.seed)"
+        >
+          #{{ item.seed }}
+          <small>{{ TIER_NAMES[item.bestTier].slice(0, 2) }}</small>
+        </button>
+        <button type="button" class="scan-more-btn" @click="expandSeedScan">
+          {{ latestWinningSeeds.maxSeed >= 500 ? '缩回1~200' : '扩大扫1~500' }}
+        </button>
+      </div>
+      <div v-else class="seed-empty">
+        <span>在种子 1~{{ latestWinningSeeds.maxSeed }} 内未查到命中（开奖号未落入当前核心池）</span>
+        <button type="button" class="scan-more-btn" @click="expandSeedScan">
+          {{ latestWinningSeeds.maxSeed >= 500 ? '缩回1~200' : '扩大扫1~500' }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -406,6 +436,70 @@ function onMultInput(tier: Tier, event: Event) {
   background: color-mix(in srgb, var(--info) 18%, transparent);
   border: 1px solid color-mix(in srgb, var(--info) 50%, transparent);
   color: var(--info);
+}
+.seed-hits-row {
+  align-items: flex-start;
+}
+.seed-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.seed-hit-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.seed-hit-chip small {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.seed-hit-chip.is-t2 {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+}
+.seed-hit-chip.is-t3 {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.seed-hit-chip.is-t4 {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 55%, transparent);
+}
+.seed-hit-chip.is-t5 {
+  color: #bc8cff;
+  border-color: rgba(188, 140, 255, 0.6);
+}
+.seed-hit-chip.is-curr {
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg));
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.seed-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.scan-more-btn {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.scan-more-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .mono {
   font-family: var(--font-mono);

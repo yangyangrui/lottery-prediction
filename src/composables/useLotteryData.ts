@@ -9,11 +9,13 @@ import {
   computePositionDetails,
   DEFAULT_FACTORS,
   DEFAULT_TIERS,
+  findWinningSeedsForDraw,
   type FactorSwitches,
   type MixedSettings,
   type PositionDetail,
   type Tier,
   type TierBudget,
+  type WinningSeedHit,
 } from '@/utils/fourDigitEngine'
 
 const CACHE_KEY = 'plw_recent_history_v5'
@@ -235,6 +237,22 @@ const backtestRows = computed(() => {
   return rows
 })
 
+const latestSeedScanLimit = shallowRef(200)
+
+const latestWinningSeeds = computed<{ period: string; maxSeed: number; hits: WinningSeedHit[] }>(() => {
+  const chrono = chronological.value
+  const last = latestRecord.value
+  if (!last || chrono.length < 30) return { period: '', maxSeed: latestSeedScanLimit.value, hits: [] }
+  const det = detailsByT.value.get(chrono.length - 1)
+  if (!det) return { period: last.period, maxSeed: latestSeedScanLimit.value, hits: [] }
+  const cap = tiers.value[5].enabled && tiers.value[5].count > 0 ? Math.min(latestSeedScanLimit.value, 120) : latestSeedScanLimit.value
+  return {
+    period: last.period,
+    maxSeed: cap,
+    hits: findWinningSeedsForDraw(det, settings.value, last, cap, 10),
+  }
+})
+
 const simReport = computed(() =>
   runFlatWeeklySim(backtestRows.value, {
     unitPrice: unitPrice.value,
@@ -340,6 +358,7 @@ export function useLotteryData() {
     nextDetails,
     nextPrediction,
     nextRandomLines,
+    latestWinningSeeds,
     backtestRows,
     simReport,
     toggleTier,
@@ -361,6 +380,9 @@ export function useLotteryData() {
     setSeed: (s: number) => {
       const safe = Math.max(1, Math.min(999999, Math.trunc(s || 1)))
       seed.value = safe
+    },
+    expandSeedScan: () => {
+      latestSeedScanLimit.value = latestSeedScanLimit.value >= 500 ? 200 : 500
     },
     setEvalWeeks: (w: number) => {
       evalWeeks.value = Math.max(1, Math.min(35, Math.trunc(w || 1)))
