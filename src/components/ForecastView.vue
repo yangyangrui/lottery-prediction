@@ -1,9 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { useLotteryData } from '@/composables/useLotteryData'
+import { useSimLedger } from '@/composables/useSimLedger'
+import {
+  defaultPrizeForUnit,
+  PLAY_PRESETS,
+  type BetPlayType,
+} from '@/utils/betSimulator'
+
+const emit = defineEmits<{
+  (e: 'go-sim'): void
+}>()
 
 const {
+  records,
   latestRecord,
   loading,
   errorText,
@@ -13,20 +24,197 @@ const {
   refresh,
 } = useLotteryData()
 
-const copyNotice = ref('')
-const activeStage1Pos = ref(0)
+const { addTicket } = useSimLedger(() => records.value)
 
-const factorLabels = [
-  { key: 'heat', name: '近期热度' },
-  { key: 'omission', name: '遗漏回补' },
-  { key: 'markov', name: '状态转移' },
-  { key: 'neighbor', name: '邻重信号' },
+const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const
+const POS_META = [
+  { index: 0, name: '万位', sub: '第1位' },
+  { index: 1, name: '千位', sub: '第2位' },
+  { index: 2, name: '百位', sub: '第3位' },
+  { index: 3, name: '十位', sub: '第4位' },
 ] as const
 
-const activePosForecast = computed(() => {
-  if (!nextPrediction.value) return null
-  return nextPrediction.value.stage1.positions[activeStage1Pos.value] ?? null
+type BoardPlay = 'four_duplex' | 'three_duplex' | 'pos_dan'
+
+const playType = ref<BoardPlay>('four_duplex')
+const unitPrice = ref<number>(2)
+const selected = ref<[number[], number[], number[], number[]]>([[], [], [], []])
+const hasUserEdited = ref(false)
+const toastText = ref('')
+const showToastLink = ref(false)
+
+/** 当系统预测首次算出或切换胆码个数时，自动把系统推荐填进选号盘 */
+watch(
+  () => [nextPrediction.value?.targetPeriod, topK.value] as const,
+  () => {
+    if (!nextPrediction.value) return
+    if (!hasUserEdited.value) {
+      applySystemPicks()
+    }
+  },
+  { immediate: true },
+)
+
+function showToast(msg: string, withLink = false) {
+  toastText.value = msg
+  showToastLink.value = withLink
+  window.setTimeout(() => {
+    if (toastText.value === msg) {
+      toastText.value = ''
+      showToastLink.value = false
+    }
+  }, 3200)
+}
+
+function applySystemPicks() {
+  if (!nextPrediction.value) return
+  const d = nextPrediction.value.final.duplex
+  selected.value = [
+    [...d[0]].sort((a, b) => a - b),
+    [...d[1]].sort((a, b) => a - b),
+    [...d[2]].sort((a, b) => a - b),
+    [...d[3]].sort((a, b) => a - b),
+  ]
+  hasUserEdited.value = false
+}
+
+function chooseTopK(k: number) {
+  setTopK(k)
+  hasUserEdited.value = false
+  if (nextPrediction.value) {
+    // watch 会同步填入
+  }
+}
+
+function isRecommended(posIdx: number, digit: number): boolean {
+  if (!nextPrediction.value) return false
+  return nextPrediction.value.final.duplex[posIdx].includes(digit)
+}
+
+function isPicked(posIdx: number, digit: number): boolean {
+  return selected.value[posIdx].includes(digit)
+}
+
+function toggleDigit(posIdx: number, digit: number) {
+  hasUserEdited.value = true
+  const next = selected.value.map((arr) => [...arr]) as [number[], number[], number[], number[]]
+  const list = next[posIdx]
+  const i = list.indexOf(digit)
+  if (i >= 0) list.splice(i, 1)
+  else {
+    list.push(digit)
+    list.sort((a, b) => a - b)
+  }
+  selected.value = next
+}
+
+function quickSelect(posIdx: number, mode: 'all' | 'big' | 'small' | 'odd' | 'even' | 'clear') {
+  hasUserEdited.value = true
+  const next = selected.value.map((arr) => [...arr]) as [number[], number[], number[], number[]]
+  if (mode === 'all') next[posIdx] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  else if (mode === 'big') next[posIdx] = [5, 6, 7, 8, 9]
+  else if (mode === 'small') next[posIdx] = [0, 1, 2, 3, 4]
+  else if (mode === 'odd') next[posIdx] = [1, 3, 5, 7, 9]
+  else if (mode === 'even') next[posIdx] = [0, 2, 4, 6, 8]
+  else next[posIdx] = []
+  selected.value = next
+}
+
+function clearAll() {
+  hasUserEdited.value = true
+  selected.value = [[], [], [], []]
+}
+
+/** 点击第一步某个前三位精选，直接填入万千百位 */
+function fillStage1Combo(digits: readonly [number, number, number]) {
+  hasUserEdited.value = true
+  const next = selected.value.map((arr) => [...arr]) as [number[], number[], number[], number[]]
+  next[0] = [digits[0]]
+  next[1] = [digits[1]]
+  next[2] = [digits[2]]
+  selected.value = next
+  showToast(`已将前三位 ${digits.join('')} 填入选号盘`)
+}
+
+/** 当前选号盘计算出的注数 */
+const currentBets = computed(() => {
+  const s = selected.value
+  if (playType.value === 'four_duplex') {
+    return s[0].length * s[1].length * s[2].length * s[3].length
+  }
+  if (playType.value === 'three_duplex') {
+    return s[0].length * s[1].length * s[2].length
+  }
+  return s[0].length + s[1].length + s[2].length + s[3].length
 })
+
+const currentCost = computed(() => Number((currentBets.value * unitPrice.value).toFixed(2)))
+const currentPrize = computed(() => defaultPrizeForUnit(playType.value, unitPrice.value))
+
+function submitBoardSimBet() {
+  if (!nextPrediction.value) return
+  if (currentBets.value <= 0) {
+    showToast('请先在选号盘选择号码（前四复式需四位都至少选1个号）')
+    return
+  }
+  const posCopy = selected.value.map((a) => [...a]) as [number[], number[], number[], number[]]
+  if (playType.value === 'three_duplex') {
+    posCopy[3] = []
+  }
+  addTicket({
+    targetPeriod: nextPrediction.value.targetPeriod,
+    playType: playType.value,
+    positions: posCopy,
+    bets: currentBets.value,
+    unitPrice: unitPrice.value,
+    prizePerBet: currentPrize.value,
+    note: `${PLAY_PRESETS[playType.value].shortName} · ${hasUserEdited.value ? '手动选号' : `系统${topK.value}码推荐`}`,
+  })
+  showToast(`已记录第 ${nextPrediction.value.targetPeriod} 期模拟打码（${currentBets.value}注 / ¥${currentCost.value}）`, true)
+}
+
+/** 一键模拟打系统精选直选 Top 10 */
+function submitDirectTop10() {
+  if (!nextPrediction.value) return
+  const codes = nextPrediction.value.final.directCombos.map((c) => c.code)
+  const prize = defaultPrizeForUnit('four_direct', unitPrice.value)
+  addTicket({
+    targetPeriod: nextPrediction.value.targetPeriod,
+    playType: 'four_direct' as BetPlayType,
+    directCodes: codes,
+    bets: codes.length,
+    unitPrice: unitPrice.value,
+    prizePerBet: prize,
+    note: `系统精选直选 Top ${codes.length}`,
+  })
+  showToast(`已记录第 ${nextPrediction.value.targetPeriod} 期精选直选 ${codes.length} 注（¥${codes.length * unitPrice.value}）`, true)
+}
+
+async function copySelected() {
+  if (!nextPrediction.value) return
+  const s = selected.value
+  const lines =
+    playType.value === 'three_duplex'
+      ? `第${nextPrediction.value.targetPeriod}期 前三位(排三)\n万:${s[0].join('')} 千:${s[1].join('')} 百:${s[2].join('')} (${currentBets.value}注)`
+      : `第${nextPrediction.value.targetPeriod}期 ${PLAY_PRESETS[playType.value].shortName}\n万:${s[0].join('')} 千:${s[1].join('')} 百:${s[2].join('')} 十:${s[3].join('')} (${currentBets.value}注)`
+  try {
+    await navigator.clipboard.writeText(lines)
+    showToast('已复制当前选号方案')
+  } catch {
+    showToast('浏览器不支持自动复制')
+  }
+}
+
+async function copyDirectTop10() {
+  if (!nextPrediction.value) return
+  const codes = nextPrediction.value.final.directCombos.map((c) => c.code).join('  ')
+  try {
+    await navigator.clipboard.writeText(`第${nextPrediction.value.targetPeriod}期 前四位精选直选\n${codes}`)
+    showToast('已复制前四位精选直选 Top 10')
+  } catch {
+    showToast('浏览器不支持自动复制')
+  }
+}
 
 function formatNextTime(raw: string | undefined): string {
   if (!raw) return ''
@@ -34,339 +222,270 @@ function formatNextTime(raw: string | undefined): string {
   if (!m) return raw
   return `${Number(m[2])}/${Number(m[3])} ${m[4]}:${m[5]}`
 }
-
-async function copyText(text: string, label: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    copyNotice.value = `已复制${label}`
-    window.setTimeout(() => {
-      if (copyNotice.value === `已复制${label}`) copyNotice.value = ''
-    }, 1800)
-  } catch {
-    copyNotice.value = '浏览器不支持自动复制，请手动选择'
-  }
-}
-
-function copyDuplex() {
-  if (!nextPrediction.value) return
-  const p = nextPrediction.value
-  const d = p.final.duplex
-  const text = `第 ${p.targetPeriod} 期 前四位定位复式\n万: ${d[0].join(' ')}\n千: ${d[1].join(' ')}\n百: ${d[2].join(' ')}\n十: ${d[3].join(' ')}`
-  void copyText(text, '定位复式')
-}
-
-function copyDirects() {
-  if (!nextPrediction.value) return
-  const p = nextPrediction.value
-  const codes = p.final.directCombos.map((c) => c.code).join('  ')
-  const text = `第 ${p.targetPeriod} 期 前四位精选直选 Top ${p.final.directCombos.length}\n${codes}`
-  void copyText(text, '精选直选')
-}
-
-function tagClass(tag: string): string {
-  if (tag === '热号') return 'tag-hot'
-  if (tag === '回补') return 'tag-omit'
-  if (tag === '转移强') return 'tag-markov'
-  if (tag === '邻重') return 'tag-neighbor'
-  return 'tag-neutral'
-}
 </script>
 
 <template>
   <div class="page-scroll">
     <div class="page-inner">
-      <!-- 顶部期号与控制栏 -->
-      <section class="hero-card">
-        <div class="hero-left">
-          <div class="hero-badge">两阶段推算 · 仅输出前四位</div>
-          <div class="hero-title-row">
-            <h2>
-              第 <span class="mono accent">{{ nextPrediction?.targetPeriod ?? '—' }}</span> 期预测
-            </h2>
-            <span v-if="latestRecord?.nextOpenTime" class="hero-time">
-              开奖 {{ formatNextTime(latestRecord.nextOpenTime) }}
+      <!-- 1. 顶部开奖与期号条 -->
+      <section class="card top-strip">
+        <div class="draw-block">
+          <div class="strip-label">上期开奖（第 {{ latestRecord?.period ?? '—' }} 期）</div>
+          <div v-if="latestRecord" class="open-balls">
+            <span v-for="(d, idx) in latestRecord.digits.slice(0, 4)" :key="idx" class="open-ball">
+              {{ d }}
             </span>
+            <span class="open-ball is-fifth" title="第五位（个位不参与预测）">{{ latestRecord.digits[4] }}</span>
+            <span class="fifth-note">仅看前4位</span>
           </div>
-          <div v-if="latestRecord" class="latest-bar">
-            <span class="latest-label">上期 {{ latestRecord.period }}</span>
-            <span class="mini-balls">
-              <i v-for="(d, idx) in latestRecord.digits.slice(0, 4)" :key="idx" class="mini-ball">{{ d }}</i>
-              <i class="mini-ball is-fifth" title="第五位（个位不参与预测）">{{ latestRecord.digits[4] }}</i>
-            </span>
-            <span class="sample-meta">基于近 {{ nextPrediction?.sampleSize ?? 0 }} 期</span>
-          </div>
+          <div v-else class="muted">加载中…</div>
         </div>
 
-        <div class="hero-controls">
-          <div class="control-group">
-            <span class="control-label">每位胆码</span>
-            <div class="segmented">
-              <button
-                v-for="k in [3, 4, 5]"
-                :key="k"
-                type="button"
-                class="seg-btn"
-                :class="{ 'is-on': topK === k }"
-                @click="setTopK(k)"
-              >
-                {{ k }}码
-              </button>
-            </div>
+        <div class="next-block">
+          <div class="strip-label">当前预测期号</div>
+          <div class="next-row">
+            <strong class="next-period mono">第 {{ nextPrediction?.targetPeriod ?? '—' }} 期</strong>
+            <span v-if="latestRecord?.nextOpenTime" class="next-time">
+              开奖 {{ formatNextTime(latestRecord.nextOpenTime) }}
+            </span>
+            <button type="button" class="chip-btn" :disabled="loading" @click="refresh">
+              {{ loading ? '刷新中…' : '刷新开奖' }}
+            </button>
           </div>
-          <button type="button" class="chip-btn" :disabled="loading" @click="refresh">
-            {{ loading ? '拉取中…' : '刷新数据' }}
-          </button>
         </div>
       </section>
 
-      <div v-if="errorText" class="status-banner is-error">
+      <div v-if="errorText" class="error-bar">
         <span>{{ errorText }}</span>
         <button type="button" class="chip-btn" @click="refresh">重试</button>
       </div>
 
-      <div v-if="loading && !nextPrediction" class="loading-box">
-        正在拉取排列五历史开奖并运行两阶段预测模型…
-      </div>
+      <div v-if="loading && !nextPrediction" class="loading-box">正在拉取历史开奖并推算号码…</div>
 
       <template v-if="nextPrediction">
-        <!-- 最终结果总览：定位复式 + 精选直选（两者都要） -->
-        <section class="panel-card final-card">
-          <div class="panel-head">
-            <div>
-              <div class="step-pill is-final">最终输出 · 前四位方案</div>
-              <h3>定位复式 &amp; 精选直选 Top {{ nextPrediction.final.directCombos.length }}</h3>
+        <!-- 2. 常规风格：互动选号打码盘 -->
+        <section class="card bet-card">
+          <div class="bet-header">
+            <div class="play-tabs">
+              <button
+                type="button"
+                class="play-tab"
+                :class="{ 'is-on': playType === 'four_duplex' }"
+                @click="playType = 'four_duplex'"
+              >
+                前四复式
+              </button>
+              <button
+                type="button"
+                class="play-tab"
+                :class="{ 'is-on': playType === 'three_duplex' }"
+                @click="playType = 'three_duplex'"
+              >
+                前三复式（排三）
+              </button>
+              <button
+                type="button"
+                class="play-tab"
+                :class="{ 'is-on': playType === 'pos_dan' }"
+                @click="playType = 'pos_dan'"
+              >
+                定位胆
+              </button>
             </div>
-            <div class="head-actions">
-              <span v-if="copyNotice" class="copy-toast">{{ copyNotice }}</span>
-              <button type="button" class="chip-btn" @click="copyDuplex">复制复式</button>
-              <button type="button" class="chip-btn" @click="copyDirects">复制直选</button>
+
+            <div class="auto-fill-bar">
+              <span class="muted small">一键填入系统推荐：</span>
+              <button
+                v-for="k in [3, 4, 5]"
+                :key="k"
+                type="button"
+                class="chip-btn mini-chip"
+                :class="{ 'is-on': !hasUserEdited && topK === k }"
+                @click="chooseTopK(k)"
+              >
+                {{ k }}码
+              </button>
+              <button type="button" class="chip-btn mini-chip" @click="clearAll">全清</button>
             </div>
           </div>
 
-          <div class="final-grid">
-            <!-- 左侧：四位定位复式 -->
-            <div class="sub-box">
-              <div class="sub-box-head">
-                <span>定位复式（每位置 {{ nextPrediction.topK }} 码）</span>
-                <span class="mono muted">{{ nextPrediction.final.duplexBets }} 注</span>
-              </div>
-              <div class="duplex-rows">
-                <div
-                  v-for="(posLabel, idx) in ['万位', '千位', '百位', '十位']"
-                  :key="posLabel"
-                  class="duplex-row"
-                  :class="{ 'is-fourth': idx === 3 }"
-                >
-                  <span class="pos-name">
-                    {{ posLabel }}
-                    <small v-if="idx < 3">排三</small>
-                    <small v-else>定第四</small>
-                  </span>
-                  <div class="ball-row">
-                    <span
-                      v-for="(d, rIdx) in nextPrediction.final.duplex[idx]"
-                      :key="d"
-                      class="digit-ball"
-                      :class="[idx === 3 ? 'is-cyan' : 'is-gold', { 'is-primary': rIdx === 0 }]"
-                    >
-                      {{ d }}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div class="weights-strip">
-                <span class="weights-title">自适应权重</span>
-                <span>热度 {{ Math.round(nextPrediction.weights.heat * 100) }}%</span>
-                <span>遗漏 {{ Math.round(nextPrediction.weights.omission * 100) }}%</span>
-                <span>转移 {{ Math.round(nextPrediction.weights.markov * 100) }}%</span>
-                <span>邻重 {{ Math.round(nextPrediction.weights.neighbor * 100) }}%</span>
-              </div>
-            </div>
-
-            <!-- 右侧：精选直选 Top 10 -->
-            <div class="sub-box">
-              <div class="sub-box-head">
-                <span>精选直选前四位（由前三位→定第四位合成）</span>
-                <span class="mono muted">Top {{ nextPrediction.final.directCombos.length }}</span>
-              </div>
-              <div class="direct-grid">
-                <div
-                  v-for="(combo, idx) in nextPrediction.final.directCombos"
-                  :key="combo.code"
-                  class="direct-item"
-                  :class="{ 'is-top': idx < 3 }"
-                >
-                  <span class="rank-num mono">#{{ idx + 1 }}</span>
-                  <div class="direct-code mono">
-                    <span class="s1-part">{{ combo.stage1Code }}</span>
-                    <span class="s2-part">{{ combo.fourthDigit }}</span>
-                  </div>
-                  <div class="direct-meta">
-                    <span>和{{ combo.sum4 }}</span>
-                    <span>跨{{ combo.span4 }}</span>
-                    <span class="score-pill">{{ combo.score }}分</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- 第一阶段：排列三（前三位） -->
-        <section class="panel-card">
-          <div class="panel-head">
-            <div>
-              <div class="step-pill is-stage1">第一阶段 · 排列三（前三位）</div>
-              <h3>万 · 千 · 百位多因子评分与前三位候选</h3>
-            </div>
-            <div class="pattern-pills">
-              <span class="meta-pill">推荐和值 {{ nextPrediction.stage1.preferredSumRange[0] }}–{{ nextPrediction.stage1.preferredSumRange[1] }}</span>
-              <span class="meta-pill">推荐跨度 {{ nextPrediction.stage1.preferredSpanRange[0] }}–{{ nextPrediction.stage1.preferredSpanRange[1] }}</span>
-              <span class="meta-pill">奇偶 {{ nextPrediction.stage1.preferredOddRatio }}</span>
-              <span class="meta-pill">大小 {{ nextPrediction.stage1.preferredBigRatio }}</span>
-            </div>
+          <div class="play-tip">
+            <span>{{ PLAY_PRESETS[playType].desc }}</span>
+            <span class="rec-legend"><i class="rec-dot" />角标「荐」为系统两步推算的推荐号</span>
           </div>
 
-          <!-- 排列三精选前三位 -->
-          <div class="stage1-combos">
+          <!-- 万 / 千 / 百 / 十 选号行 -->
+          <div class="board-rows">
             <div
-              v-for="(c, idx) in nextPrediction.stage1.topCombos"
-              :key="c.code"
-              class="s1-card"
-              :class="{ 'is-lead': idx < 3 }"
+              v-for="pos in POS_META"
+              :key="pos.index"
+              class="board-row"
+              :class="{ 'is-disabled': playType === 'three_duplex' && pos.index === 3 }"
             >
-              <div class="s1-code mono">{{ c.digits.join(' ') }}</div>
-              <div class="s1-info">
-                <span>和 {{ c.sum }}</span>
-                <span>跨 {{ c.span }}</span>
-                <span class="accent mono">{{ c.score }}分</span>
+              <div class="pos-col">
+                <strong>{{ pos.name }}</strong>
+                <small>{{ pos.index === 3 ? '第二步定' : '排三' }}</small>
+              </div>
+
+              <div class="balls-col">
+                <button
+                  v-for="d in DIGITS"
+                  :key="d"
+                  type="button"
+                  class="pick-ball"
+                  :class="{
+                    'is-picked': isPicked(pos.index, d),
+                    'is-fourth-ball': pos.index === 3,
+                    'is-rec': isRecommended(pos.index, d),
+                  }"
+                  :disabled="playType === 'three_duplex' && pos.index === 3"
+                  @click="toggleDigit(pos.index, d)"
+                >
+                  {{ d }}
+                  <span v-if="isRecommended(pos.index, d)" class="rec-badge">荐</span>
+                </button>
+              </div>
+
+              <div class="quick-col">
+                <button
+                  v-for="q in [
+                    { id: 'all', lbl: '全' },
+                    { id: 'big', lbl: '大' },
+                    { id: 'small', lbl: '小' },
+                    { id: 'odd', lbl: '奇' },
+                    { id: 'even', lbl: '偶' },
+                    { id: 'clear', lbl: '清' },
+                  ] as const"
+                  :key="q.id"
+                  type="button"
+                  class="q-btn"
+                  :disabled="playType === 'three_duplex' && pos.index === 3"
+                  @click="quickSelect(pos.index, q.id)"
+                >
+                  {{ q.lbl }}
+                </button>
               </div>
             </div>
           </div>
 
-          <!-- 分位 0-9 打分详情 -->
-          <div class="pos-tabs">
-            <button
-              v-for="(pos, idx) in nextPrediction.stage1.positions"
-              :key="pos.label"
-              type="button"
-              class="chip-btn"
-              :class="{ 'is-on': activeStage1Pos === idx }"
-              @click="activeStage1Pos = idx"
-            >
-              {{ pos.label }}位评分（推荐：{{ pos.picks.join(' ') }}）
+          <!-- 底部模拟打码结算条 -->
+          <div class="checkout-bar">
+            <div class="checkout-stats">
+              <div class="stat-item">
+                <span class="muted">已选注数</span>
+                <strong class="mono accent">{{ currentBets }} 注</strong>
+              </div>
+
+              <div class="stat-item">
+                <span class="muted">单注金额</span>
+                <div class="unit-pills">
+                  <button
+                    v-for="u in [1, 2, 5, 10]"
+                    :key="u"
+                    type="button"
+                    class="unit-btn"
+                    :class="{ 'is-on': unitPrice === u }"
+                    @click="unitPrice = u"
+                  >
+                    {{ u }}元
+                  </button>
+                </div>
+              </div>
+
+              <div class="stat-item">
+                <span class="muted">模拟投入</span>
+                <strong class="mono">¥{{ currentCost }}</strong>
+              </div>
+
+              <div class="stat-item">
+                <span class="muted">单注奖金</span>
+                <strong class="mono green">¥{{ currentPrize }}</strong>
+              </div>
+            </div>
+
+            <div class="checkout-actions">
+              <button type="button" class="chip-btn" @click="copySelected">复制号码</button>
+              <button type="button" class="primary-btn" @click="submitBoardSimBet">
+                模拟打码下单
+              </button>
+            </div>
+          </div>
+
+          <div v-if="toastText" class="toast-bar">
+            <span>{{ toastText }}</span>
+            <button v-if="showToastLink" type="button" class="link-btn" @click="emit('go-sim')">
+              去查看模拟盈亏 →
             </button>
           </div>
-
-          <div v-if="activePosForecast" class="score-table-wrap">
-            <table class="score-table">
-              <thead>
-                <tr>
-                  <th>数字</th>
-                  <th>综合分</th>
-                  <th>近期热度</th>
-                  <th>遗漏回补</th>
-                  <th>状态转移</th>
-                  <th>邻重信号</th>
-                  <th>当前遗漏</th>
-                  <th>特征</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="(row, rIdx) in activePosForecast.ranked"
-                  :key="row.digit"
-                  :class="{ 'is-picked': rIdx < nextPrediction.topK }"
-                >
-                  <td>
-                    <span class="tbl-ball" :class="{ 'is-gold': rIdx < nextPrediction.topK }">{{ row.digit }}</span>
-                  </td>
-                  <td>
-                    <div class="bar-cell">
-                      <div class="bar-track">
-                        <div class="bar-fill is-gold" :style="{ width: `${row.score}%` }" />
-                      </div>
-                      <span class="mono">{{ row.score }}</span>
-                    </div>
-                  </td>
-                  <td v-for="fl in factorLabels" :key="fl.key" class="mono muted">
-                    {{ row.factors[fl.key] }}
-                  </td>
-                  <td class="mono">{{ row.currentOmit }}期</td>
-                  <td>
-                    <span class="tag-pill" :class="tagClass(row.tag)">{{ row.tag }}</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
         </section>
 
-        <!-- 第二阶段：定第四位（十位） -->
-        <section class="panel-card">
-          <div class="panel-head">
-            <div>
-              <div class="step-pill is-stage2">第二阶段 · 定第四位（十位）</div>
-              <h3>前三位条件关联 × 第四位自身走势融合</h3>
+        <!-- 3. 两步推算直白说明：先排三 -> 再定第四位 -> 精选直选Top10 -->
+        <section class="two-col">
+          <!-- 第一步：先定前三位（排列三） -->
+          <div class="card">
+            <div class="step-head">
+              <span class="step-tag is-gold">第一步</span>
+              <h3>先推前三位（排列三）</h3>
+              <span class="muted small">点击组合可直接填入上方选号盘</span>
             </div>
-            <div class="stage2-picks-inline">
-              <span class="muted">第四位推荐：</span>
-              <span
-                v-for="d in nextPrediction.stage2.picks"
-                :key="d"
-                class="digit-ball is-cyan is-sm"
+
+            <div class="summary-line">
+              <span>万位荐 <strong class="gold mono">{{ nextPrediction.final.duplex[0].join(' ') }}</strong></span>
+              <span>千位荐 <strong class="gold mono">{{ nextPrediction.final.duplex[1].join(' ') }}</strong></span>
+              <span>百位荐 <strong class="gold mono">{{ nextPrediction.final.duplex[2].join(' ') }}</strong></span>
+            </div>
+
+            <div class="s1-grid">
+              <button
+                v-for="(c, idx) in nextPrediction.stage1.topCombos"
+                :key="c.code"
+                type="button"
+                class="s1-pill"
+                :class="{ 'is-hot': idx < 3 }"
+                @click="fillStage1Combo(c.digits)"
               >
-                {{ d }}
+                <strong class="mono gold">{{ c.digits.join(' ') }}</strong>
+                <small>和{{ c.sum }} 跨{{ c.span }}</small>
+              </button>
+            </div>
+          </div>
+
+          <!-- 第二步：再定第四位 & 前四位精选直选 Top 10 -->
+          <div class="card">
+            <div class="step-head">
+              <span class="step-tag is-cyan">第二步</span>
+              <h3>再定第四位 → 精选直选 Top 10</h3>
+              <div class="step-actions">
+                <button type="button" class="chip-btn mini-chip" @click="copyDirectTop10">复制10注</button>
+                <button type="button" class="chip-btn mini-chip is-on" @click="submitDirectTop10">
+                  一键模拟打这10注
+                </button>
+              </div>
+            </div>
+
+            <div class="summary-line">
+              <span>
+                第四位（十位）重点推荐：
+                <strong class="cyan mono">{{ nextPrediction.stage2.picks.join('  ') }}</strong>
               </span>
+              <span class="muted small">金色=前三位，蓝色=第四位</span>
             </div>
-          </div>
 
-          <!-- 前三位主推组合 -> 对应最佳第四位映射 -->
-          <div class="cond-map-grid">
-            <div
-              v-for="item in nextPrediction.stage2.perStage1TopFourth"
-              :key="item.stage1Code"
-              class="cond-map-card"
-            >
-              <span class="mono s1-part">{{ item.stage1Code }}</span>
-              <span class="arrow">→</span>
-              <div class="cond-targets">
-                <span v-for="f in item.topFourth" :key="f.digit" class="cond-chip mono">
-                  <strong>{{ f.digit }}</strong>
-                  <small>{{ Math.round(f.prob * 100) }}%</small>
+            <div class="direct-grid">
+              <div
+                v-for="(c, idx) in nextPrediction.final.directCombos"
+                :key="c.code"
+                class="direct-chip"
+                :class="{ 'is-top': idx < 3 }"
+              >
+                <span class="rank mono">#{{ idx + 1 }}</span>
+                <span class="code mono">
+                  <em class="gold">{{ c.stage1Code }}</em><em class="cyan">{{ c.fourthDigit }}</em>
                 </span>
+                <span class="muted small">和{{ c.sum4 }}</span>
               </div>
             </div>
           </div>
-
-          <!-- 第四位 0-9 综合得分柱图 + 拆解 -->
-          <div class="fourth-bars">
-            <div
-              v-for="(item, idx) in nextPrediction.stage2.ranked"
-              :key="item.digit"
-              class="fourth-row"
-              :class="{ 'is-picked': idx < nextPrediction.topK }"
-            >
-              <span class="tbl-ball" :class="{ 'is-cyan': idx < nextPrediction.topK }">{{ item.digit }}</span>
-              <div class="fourth-mid">
-                <div class="fourth-top-line">
-                  <span class="mono strong">综合 {{ item.score }}</span>
-                  <span class="muted small-txt">
-                    自身走势 {{ item.selfScore }} · 前三位关联 {{ item.condScore }} · 遗漏 {{ item.currentOmit }}期
-                  </span>
-                </div>
-                <div class="dual-bar">
-                  <div class="dual-fill-self" :style="{ width: `${item.selfScore * 0.58}%` }" title="自身走势贡献" />
-                  <div class="dual-fill-cond" :style="{ width: `${item.condScore * 0.42}%` }" title="前三位条件关联贡献" />
-                </div>
-              </div>
-              <span class="cond-hint">{{ item.condHint }}</span>
-            </div>
-          </div>
-
-          <p class="disclaimer">
-            算法说明：两阶段模型融合指数衰减热度、遗漏回补、一阶马尔可夫转移、邻重信号以及「百位/前三位和尾 → 第四位」条件概率。彩票开奖为独立随机事件，预测结果仅作历史统计分析与参考。
-          </p>
         </section>
       </template>
     </div>
@@ -389,319 +508,423 @@ function tagClass(tag: string): string {
   padding-bottom: 24px;
 }
 
-.hero-card,
-.panel-card {
+.card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 16px;
 }
 
-.hero-card {
+.top-strip {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
+  align-items: center;
   gap: 14px;
-  background: linear-gradient(135deg, var(--surface) 0%, #1a2130 100%);
+  background: linear-gradient(135deg, var(--surface) 0%, #1a2232 100%);
 }
 
-.hero-badge {
-  display: inline-block;
-  font-size: 11px;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  padding: 2px 8px;
-  border-radius: 999px;
+.strip-label {
+  font-size: 12px;
+  color: var(--text-muted);
   margin-bottom: 6px;
 }
 
-.hero-title-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.hero-title-row h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.hero-time {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.latest-bar {
+.open-balls {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 8px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.latest-label,
-.sample-meta {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.mini-balls {
-  display: inline-flex;
-  gap: 4px;
-}
-
-.mini-ball {
-  font-style: normal;
-  font-family: var(--font-mono);
-  width: 22px;
-  height: 22px;
+.open-ball {
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 700;
+  background: linear-gradient(180deg, #f5b935 0%, #d98200 100%);
+  color: #111;
+}
+
+.open-ball.is-fifth {
   background: var(--inset);
-  border: 1px solid var(--border);
-  color: var(--text);
+  color: var(--text-muted);
+  border: 1px dashed var(--border);
+  opacity: 0.55;
 }
 
-.mini-ball.is-fifth {
-  opacity: 0.4;
-  border-style: dashed;
+.fifth-note {
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
-.hero-controls {
+.next-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
-.control-group {
+.next-period {
+  font-size: 18px;
+  color: var(--accent);
+}
+
+.next-time {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.bet-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.play-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.play-tab {
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.play-tab.is-on {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.auto-fill-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mini-chip {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.play-tip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rec-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+}
+
+.rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  display: inline-block;
+}
+
+.board-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.board-row {
+  display: grid;
+  grid-template-columns: 64px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+}
+
+.board-row.is-disabled {
+  opacity: 0.35;
+}
+
+.pos-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.pos-col strong {
+  font-size: 14px;
+}
+
+.pos-col small {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.balls-col {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pick-ball {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  color: var(--text);
+  transition: transform 0.08s ease;
+}
+
+.pick-ball:hover:not(:disabled) {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.pick-ball.is-picked {
+  background: linear-gradient(180deg, #f5b935 0%, #d98200 100%);
+  border-color: #f5b935;
+  color: #111;
+}
+
+.pick-ball.is-picked.is-fourth-ball {
+  background: linear-gradient(180deg, #58a6ff 0%, #1f6feb 100%);
+  border-color: #58a6ff;
+  color: #fff;
+}
+
+.rec-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  font-size: 9px;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 4px;
+  background: #f85149;
+  color: #fff;
+  font-weight: 700;
+}
+
+.quick-col {
+  display: flex;
+  gap: 4px;
+}
+
+.q-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.q-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.checkout-bar {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.checkout-stats {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.stat-item {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.control-label {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.segmented {
-  display: inline-flex;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 2px;
-}
-
-.seg-btn {
-  padding: 5px 10px;
-  font-size: 12px;
-  border-radius: 4px;
-  color: var(--text-secondary);
-}
-
-.seg-btn.is-on {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.status-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--text);
   font-size: 13px;
 }
 
-.loading-box {
-  padding: 40px 16px;
-  text-align: center;
-  color: var(--text-secondary);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+.unit-pills {
+  display: inline-flex;
+  gap: 4px;
 }
 
-.panel-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.panel-head h3 {
-  margin: 4px 0 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.step-pill {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
+.unit-btn {
+  padding: 4px 8px;
   border-radius: 4px;
+  font-size: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
 }
 
-.step-pill.is-final {
-  color: var(--success);
-  background: color-mix(in srgb, var(--success) 14%, transparent);
-}
-
-.step-pill.is-stage1 {
+.unit-btn.is-on {
+  border-color: var(--accent);
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-.step-pill.is-stage2 {
-  color: var(--info);
-  background: color-mix(in srgb, var(--info) 14%, transparent);
+.checkout-actions {
+  display: flex;
+  gap: 8px;
 }
 
-.head-actions {
+.primary-btn {
+  padding: 8px 18px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  background: linear-gradient(180deg, #f5b935 0%, #d98200 100%);
+  color: #111;
+}
+
+.primary-btn:hover {
+  filter: brightness(1.06);
+}
+
+.toast-bar {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--success) 14%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--success) 45%, transparent);
+  color: var(--text);
+  font-size: 12px;
   display: flex;
+  justify-content: space-between;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.copy-toast {
-  font-size: 12px;
-  color: var(--success);
+.link-btn {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
 }
 
-.final-grid {
+.two-col {
   display: grid;
   grid-template-columns: 1fr 1.25fr;
   gap: 14px;
 }
 
-.sub-box {
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  padding: 12px;
-}
-
-.sub-box-head {
+.step-head {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  font-size: 12px;
-  color: var(--text-secondary);
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 10px;
 }
 
-.duplex-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.duplex-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--surface);
-  border: 1px solid var(--border-subtle);
-}
-
-.duplex-row.is-fourth {
-  border-color: color-mix(in srgb, var(--info) 40%, var(--border-subtle));
-}
-
-.pos-name {
-  display: flex;
-  flex-direction: column;
-  font-size: 13px;
-  font-weight: 600;
-  min-width: 48px;
-}
-
-.pos-name small {
-  font-size: 10px;
-  font-weight: 400;
-  color: var(--text-muted);
-}
-
-.ball-row {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.digit-ball {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
+.step-head h3 {
+  margin: 0;
   font-size: 15px;
+}
+
+.step-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+
+.step-tag {
+  font-size: 11px;
   font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
 }
 
-.digit-ball.is-sm {
-  width: 26px;
-  height: 26px;
-  font-size: 13px;
-}
-
-.digit-ball.is-gold {
-  background: color-mix(in srgb, var(--accent) 18%, var(--inset));
-  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+.step-tag.is-gold {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
 }
 
-.digit-ball.is-gold.is-primary {
-  background: var(--accent);
-  color: #111;
-}
-
-.digit-ball.is-cyan {
-  background: color-mix(in srgb, var(--info) 18%, var(--inset));
-  border: 1px solid color-mix(in srgb, var(--info) 60%, transparent);
+.step-tag.is-cyan {
+  background: color-mix(in srgb, var(--info) 18%, transparent);
   color: var(--info);
 }
 
-.digit-ball.is-cyan.is-primary {
-  background: var(--info);
-  color: #0b1320;
+.summary-line {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg);
 }
 
-.weights-strip {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
+.s1-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.s1-pill {
+  padding: 10px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.s1-pill:hover {
+  border-color: var(--accent);
+}
+
+.s1-pill.is-hot {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.s1-pill strong {
+  font-size: 17px;
+}
+
+.s1-pill small {
   font-size: 11px;
   color: var(--text-muted);
-}
-
-.weights-title {
-  color: var(--text-secondary);
-  font-weight: 600;
 }
 
 .direct-grid {
@@ -710,356 +933,80 @@ function tagClass(tag: string): string {
   gap: 8px;
 }
 
-.direct-item {
+.direct-chip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: var(--surface);
+  background: var(--bg);
   border: 1px solid var(--border-subtle);
 }
 
-.direct-item.is-top {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-subtle));
-  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+.direct-chip.is-top {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-.rank-num {
+.rank {
   font-size: 11px;
   color: var(--text-muted);
-  min-width: 24px;
 }
 
-.direct-code {
+.code {
   font-size: 17px;
   font-weight: 700;
   letter-spacing: 0.14em;
 }
 
-.s1-part {
-  color: var(--accent);
+.code em {
+  font-style: normal;
 }
 
-.s2-part {
-  color: var(--info);
-}
-
-.direct-meta {
+.error-bar {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.score-pill {
-  color: var(--success);
-  font-family: var(--font-mono);
-  font-weight: 600;
-}
-
-.pattern-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.meta-pill {
-  font-size: 11px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: var(--inset);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-subtle);
-}
-
-.stage1-combos {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.s1-card {
-  padding: 10px;
+  padding: 10px 14px;
   border-radius: 8px;
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  border: 1px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
-.s1-card.is-lead {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-}
-
-.s1-code {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--accent);
-}
-
-.s1-info {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
+.loading-box {
+  padding: 36px;
+  text-align: center;
   color: var(--text-muted);
-}
-
-.pos-tabs {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-
-.score-table-wrap {
-  overflow-x: auto;
-}
-
-.score-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.score-table th,
-.score-table td {
-  padding: 7px 8px;
-  text-align: left;
-  border-bottom: 1px solid var(--border-subtle);
-  white-space: nowrap;
-}
-
-.score-table th {
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.score-table tr.is-picked {
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
-}
-
-.tbl-ball {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-weight: 700;
-  background: var(--inset);
-  color: var(--text-secondary);
-}
-
-.tbl-ball.is-gold {
-  background: var(--accent);
-  color: #111;
-}
-
-.tbl-ball.is-cyan {
-  background: var(--info);
-  color: #0b1320;
-}
-
-.bar-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 110px;
-}
-
-.bar-track {
-  flex: 1;
-  height: 7px;
-  background: var(--inset);
-  border-radius: 99px;
-  overflow: hidden;
-}
-
-.bar-fill.is-gold {
-  height: 100%;
-  background: var(--accent);
-  border-radius: 99px;
-}
-
-.tag-pill {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
-.tag-hot {
-  color: #ff9b42;
-  background: rgba(255, 155, 66, 0.14);
-}
-.tag-omit {
-  color: #f85149;
-  background: rgba(248, 81, 73, 0.14);
-}
-.tag-markov {
-  color: #58a6ff;
-  background: rgba(88, 166, 255, 0.14);
-}
-.tag-neighbor {
-  color: #3fb950;
-  background: rgba(63, 185, 80, 0.14);
-}
-.tag-neutral {
-  color: var(--text-muted);
-  background: var(--inset);
-}
-
-.stage2-picks-inline {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.cond-map-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.cond-map-card {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-}
-
-.arrow {
-  color: var(--text-muted);
-}
-
-.cond-targets {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.cond-chip {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--info) 12%, transparent);
-  color: var(--info);
-  font-size: 12px;
-}
-
-.cond-chip small {
-  font-size: 10px;
-  opacity: 0.8;
-}
-
-.fourth-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.fourth-row {
-  display: grid;
-  grid-template-columns: 32px 1fr auto;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-}
-
-.fourth-row.is-picked {
-  border-color: color-mix(in srgb, var(--info) 45%, var(--border-subtle));
-}
-
-.fourth-mid {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.fourth-top-line {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 12px;
-}
-
-.small-txt {
-  font-size: 11px;
-}
-
-.dual-bar {
-  display: flex;
-  height: 7px;
-  background: var(--inset);
-  border-radius: 99px;
-  overflow: hidden;
-  gap: 2px;
-}
-
-.dual-fill-self {
-  background: var(--accent);
-  height: 100%;
-}
-
-.dual-fill-cond {
-  background: var(--info);
-  height: 100%;
-}
-
-.cond-hint {
-  font-size: 11px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-.disclaimer {
-  margin: 14px 0 0;
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.6;
 }
 
 .mono {
   font-family: var(--font-mono);
 }
-
-.accent {
-  color: var(--accent);
-}
-
 .muted {
   color: var(--text-muted);
 }
-
-.strong {
-  font-weight: 600;
+.small {
+  font-size: 11px;
+}
+.accent,
+.gold {
+  color: var(--accent);
+}
+.cyan {
+  color: var(--info);
+}
+.green {
+  color: var(--success);
 }
 
-@media (max-width: 820px) {
-  .final-grid {
+@media (max-width: 900px) {
+  .board-row {
+    grid-template-columns: 52px 1fr;
+  }
+  .quick-col {
+    grid-column: 1 / -1;
+  }
+  .two-col {
     grid-template-columns: 1fr;
-  }
-  .stage1-combos {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .cond-map-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1067,15 +1014,13 @@ function tagClass(tag: string): string {
   .page-scroll {
     padding: 10px;
   }
-  .direct-grid,
-  .cond-map-grid {
-    grid-template-columns: 1fr;
+  .pick-ball {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
   }
-  .fourth-row {
-    grid-template-columns: 28px 1fr;
-  }
-  .cond-hint {
-    grid-column: 2;
+  .s1-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

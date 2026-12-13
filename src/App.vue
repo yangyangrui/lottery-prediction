@@ -5,17 +5,19 @@ import AnalyticsView from '@/components/AnalyticsView.vue'
 import DrawPage from '@/components/DrawPage.vue'
 import ForecastView from '@/components/ForecastView.vue'
 import HistoryBacktestView from '@/components/HistoryBacktestView.vue'
+import SimulatorView from '@/components/SimulatorView.vue'
 
-type BoardTab = 'forecast' | 'history' | 'analytics' | 'draw'
+type BoardTab = 'forecast' | 'sim' | 'history' | 'analytics' | 'draw'
 
 const tab = ref<BoardTab>('forecast')
 const drawOpened = ref(false)
 
 const TABS: Array<{ id: BoardTab; label: string }> = [
-  { id: 'forecast', label: '预测' },
-  { id: 'history', label: '往期预测' },
+  { id: 'forecast', label: '选号预测' },
+  { id: 'sim', label: '模拟盈亏' },
+  { id: 'history', label: '往期对比' },
   { id: 'analytics', label: '数据分析' },
-  { id: 'draw', label: '开奖' },
+  { id: 'draw', label: '开奖记录' },
 ]
 
 function openTab(next: BoardTab) {
@@ -28,8 +30,8 @@ function openTab(next: BoardTab) {
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <h1>排列五 · 前四位预测</h1>
-        <p>先推排列三前三位 · 再定第四位</p>
+        <h1>排列五 · 前四位打码助手</h1>
+        <p>先看前三位 · 再定第四位 · 模拟盈亏</p>
       </div>
 
       <nav class="desktop-nav" aria-label="主导航">
@@ -47,7 +49,8 @@ function openTab(next: BoardTab) {
     </header>
 
     <main class="stage">
-      <ForecastView v-show="tab === 'forecast'" />
+      <ForecastView v-show="tab === 'forecast'" @go-sim="openTab('sim')" />
+      <SimulatorView v-show="tab === 'sim'" />
       <HistoryBacktestView v-show="tab === 'history'" />
       <AnalyticsView v-show="tab === 'analytics'" />
       <DrawPage v-if="drawOpened" v-show="tab === 'draw'" />
@@ -111,7 +114,7 @@ function openTab(next: BoardTab) {
 }
 
 .nav-btn {
-  padding: 6px 14px;
+  padding: 6px 13px;
   border-radius: 6px;
   font-size: 13px;
   color: var(--text-secondary);
@@ -141,7 +144,7 @@ function openTab(next: BoardTab) {
 
 .tabbar {
   display: none;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   flex-shrink: 0;
   border-top: 1px solid var(--border);
   background: var(--surface);
@@ -151,7 +154,7 @@ function openTab(next: BoardTab) {
 .tabbar button {
   min-height: 48px;
   color: var(--text-secondary);
-  font-size: 14px;
+  font-size: 12px;
 }
 
 .tabbar button.is-on {
@@ -159,7 +162,7 @@ function openTab(next: BoardTab) {
   font-weight: 600;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 760px) {
   .desktop-nav {
     display: none;
   }
