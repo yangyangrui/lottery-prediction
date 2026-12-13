@@ -1,52 +1,52 @@
 import { computed, readonly, shallowRef } from 'vue'
 
 import { fetchRecentPlwHistory, type PlwRecord } from '@/api/history'
+import { runFlatWeeklySim, type OddsTable } from '@/utils/betSimulator'
 import {
-  evaluatePyramidHistory,
-  predictPyramidLines,
-  type ComboPortfolioMode,
+  buildBacktestRow,
+  buildDuplex,
+  computePositionDetails,
+  tierOf,
+  type DuplexSettings,
+  type PositionDetail,
+  type PosMask,
+  type Tier,
 } from '@/utils/fourDigitEngine'
 
-const CACHE_KEY = 'plw_recent_history_v3'
+const CACHE_KEY = 'plw_recent_history_v4'
 const CACHE_TTL_MS = 5 * 60 * 1000
+/** 最多回测 20 周 */
+const MAX_EVAL = 140
 
 const records = shallowRef<PlwRecord[]>([])
 const loading = shallowRef(false)
 const errorText = shallowRef('')
-
-/** 每期总组数上限：默认 30 组（可选 20 / 25 / 30，绝不超过 30） */
-const maxLines = shallowRef<number>(30)
-/** 二字定 + 三字定 + 四字定 组合配比模式 */
-const portfolioMode = shallowRef<ComboPortfolioMode>('pyramid_22_5_3')
-/** 历史实测周数（8周=56期 / 12周=84期 / 20周=140期） */
-const evalWeeks = shallowRef<number>(12)
 const initialized = shallowRef(false)
+
+const mask = shallowRef<PosMask>([true, true, false, false])
+const codesPerPos = shallowRef(4)
+const luck = shallowRef(0.3)
+const seed = shallowRef(1)
+const evalWeeks = shallowRef(12)
+const unitPrice = shallowRef(2)
+const odds = shallowRef<OddsTable>({ 2: 95, 3: 950, 4: 9500 })
+const bankroll = shallowRef(2000)
 
 function readCache(): PlwRecord[] | null {
   try {
     const raw = sessionStorage.getItem(CACHE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as { ts: number; data: PlwRecord[] }
-    if (Date.now() - parsed.ts > CACHE_TTL_MS) return null
-    if (!Array.isArray(parsed.data) || parsed.data.length === 0) return null
+    if (Date.now() - parsed.ts > CACHE_TTL_MS || !Array.isArray(parsed.data) || parsed.data.length === 0) return null
     return parsed.data
   } catch {
     return null
   }
 }
 
-function writeCache(data: PlwRecord[]) {
-  try {
-    sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data }))
-  } catch {
-    // ignore
-  }
-}
-
 async function loadHistory(force = false) {
   if (loading.value) return
   if (!force && records.value.length > 0) return
-
   if (!force) {
     const cached = readCache()
     if (cached) {
@@ -55,7 +55,6 @@ async function loadHistory(force = false) {
       return
     }
   }
-
   loading.value = true
   errorText.value = ''
   try {
@@ -64,8 +63,12 @@ async function loadHistory(force = false) {
       errorText.value = '暂未获取到历史开奖数据'
     } else {
       records.value = list
-      writeCache(list)
       initialized.value = true
+      try {
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data: list }))
+      } catch {
+        // ignore
+      }
     }
   } catch (err) {
     errorText.value = err instanceof Error && err.message ? err.message : '拉取开奖数据失败'
@@ -74,54 +77,115 @@ async function loadHistory(force = false) {
   }
 }
 
+function nextPeriodString(period: string): string {
+  if (!/^\d+$/.test(period)) return '下一期'
+  return String(BigInt(period) + 1n)
+}
+
 const latestRecord = computed(() => records.value[0] ?? null)
 const chronological = computed(() => [...records.value].reverse())
 
+/** 算法概率只和开奖数据有关，缓存起来；调运气/码数时不用重算 */
+const detailsByT = computed(() => {
+  const chrono = chronological.value
+  const len = chrono.length
+  const map = new Map<number, PositionDetail[]>()
+  if (len < 30) return map
+  const startT = Math.max(25, len - MAX_EVAL)
+  for (let t = startT; t <= len; t += 1) {
+    map.set(t, computePositionDetails(chrono.slice(0, t)))
+  }
+  return map
+})
+
+const settings = computed<DuplexSettings>(() => ({
+  mask: mask.value,
+  codesPerPos: codesPerPos.value,
+  luck: luck.value,
+  seed: seed.value,
+}))
+
+const nextDetails = computed(() => detailsByT.value.get(chronological.value.length) ?? null)
+
 const nextPrediction = computed(() => {
-  if (chronological.value.length < 20) return null
-  return predictPyramidLines(chronological.value, maxLines.value, portfolioMode.value)
+  const det = nextDetails.value
+  const last = latestRecord.value
+  if (!det || !last) return null
+  const target = last.nextPeriod || nextPeriodString(last.period)
+  return buildDuplex(det, settings.value, target)
 })
 
-const historyEval = computed(() => {
-  if (records.value.length < 60) return null
-  return evaluatePyramidHistory(
-    records.value,
-    evalWeeks.value * 7,
-    maxLines.value,
-    portfolioMode.value,
-  )
+const backtestRows = computed(() => {
+  const chrono = chronological.value
+  const len = chrono.length
+  const rows = []
+  const from = Math.max(len - evalWeeks.value * 7, len - MAX_EVAL)
+  for (let t = from; t < len; t += 1) {
+    const det = detailsByT.value.get(t)
+    if (!det) continue
+    rows.push(buildBacktestRow(det, settings.value, chrono[t]))
+  }
+  return rows
 })
 
-function setMaxLines(n: number) {
-  maxLines.value = Math.max(15, Math.min(30, Math.trunc(n)))
-}
+const simReport = computed(() =>
+  runFlatWeeklySim(backtestRows.value, {
+    unitPrice: unitPrice.value,
+    odds: odds.value,
+    bankroll: bankroll.value,
+  }),
+)
 
-function setPortfolioMode(m: ComboPortfolioMode) {
-  portfolioMode.value = m
-}
-
-function setEvalWeeks(w: number) {
-  if (w === 8 || w === 12 || w === 20) evalWeeks.value = w
+function toggleMaskPos(i: number) {
+  const next = [...mask.value] as [boolean, boolean, boolean, boolean]
+  next[i] = !next[i]
+  const k = tierOf(next)
+  if (k < 2 || k > 4) return
+  mask.value = next
 }
 
 export function useLotteryData() {
-  if (!initialized.value && !loading.value) {
-    void loadHistory(false)
-  }
+  if (!initialized.value && !loading.value) void loadHistory(false)
 
   return {
     records: readonly(records),
     latestRecord,
     loading: readonly(loading),
     errorText: readonly(errorText),
-    maxLines: readonly(maxLines),
-    portfolioMode: readonly(portfolioMode),
+    mask: readonly(mask),
+    codesPerPos: readonly(codesPerPos),
+    luck: readonly(luck),
+    seed: readonly(seed),
     evalWeeks: readonly(evalWeeks),
+    unitPrice: readonly(unitPrice),
+    odds: readonly(odds),
+    bankroll: readonly(bankroll),
+    nextDetails,
     nextPrediction,
-    historyEval,
-    setMaxLines,
-    setPortfolioMode,
-    setEvalWeeks,
+    backtestRows,
+    simReport,
+    toggleMaskPos,
+    setCodesPerPos: (n: number) => {
+      if (n >= 3 && n <= 5) codesPerPos.value = n
+    },
+    setLuck: (v: number) => {
+      luck.value = Math.max(0, Math.min(1, v))
+    },
+    reroll: () => {
+      seed.value += 1
+    },
+    setEvalWeeks: (w: number) => {
+      if (w === 8 || w === 12 || w === 20) evalWeeks.value = w
+    },
+    setUnitPrice: (u: number) => {
+      if (u > 0) unitPrice.value = u
+    },
+    setOdds: (tier: Tier, v: number) => {
+      if (v > 0) odds.value = { ...odds.value, [tier]: v }
+    },
+    setBankroll: (v: number) => {
+      if (v > 0) bankroll.value = v
+    },
     refresh: () => loadHistory(true),
   }
 }

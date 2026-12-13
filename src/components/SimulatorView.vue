@@ -1,27 +1,25 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
-import {
-  PORTFOLIO_METAS,
-  runWeeklyPyramidSim,
-  STAKE_PACES,
-  type StakePace,
-} from '@/utils/betSimulator'
-import type { ComboPortfolioMode } from '@/utils/fourDigitEngine'
+import { tierOf, type Tier } from '@/utils/fourDigitEngine'
 
 const {
   records,
   loading,
   errorText,
-  maxLines,
-  portfolioMode,
+  mask,
   evalWeeks,
-  historyEval,
-  setMaxLines,
-  setPortfolioMode,
+  unitPrice,
+  odds,
+  bankroll,
+  simReport,
   setEvalWeeks,
+  setUnitPrice,
+  setOdds,
+  setBankroll,
   refresh,
 } = useLotteryData()
 
@@ -33,81 +31,76 @@ const {
 } = useSimLedger(() => records.value)
 
 const viewMode = ref<'weekly' | 'mine'>('weekly')
-const unitPrice = ref<number>(2)
-const odds2 = ref<number>(95)
-const odds3 = ref<number>(950)
-const odds4 = ref<number>(9500)
-const pace = ref<StakePace>('smart_tiered')
-const stopOnWeekProfit = ref<boolean>(true)
 const expandedWeek = ref<number | null>(null)
 
-const weeklyReport = computed(() => {
-  if (!historyEval.value) return null
-  return runWeeklyPyramidSim(historyEval.value, {
-    unitPrice: Math.max(0.5, Number(unitPrice.value) || 2),
-    odds2: Math.max(1, Number(odds2.value) || 95),
-    odds3: Math.max(10, Number(odds3.value) || 950),
-    odds4: Math.max(100, Number(odds4.value) || 9500),
-    pace: pace.value,
-    stopOnWeekProfit: stopOnWeekProfit.value,
-  })
+const currentTier = computed<Tier>(() => tierOf(mask.value) as Tier)
+
+const currentOdds = computed({
+  get: () => odds.value[currentTier.value],
+  set: (v: number) => setOdds(currentTier.value, Number(v) || odds.value[currentTier.value]),
 })
 
+const unitModel = computed({
+  get: () => unitPrice.value,
+  set: (v: number) => setUnitPrice(Number(v) || 2),
+})
+
+const bankrollModel = computed({
+  get: () => bankroll.value,
+  set: (v: number) => setBankroll(Number(v) || 2000),
+})
+
+/** 模型 vs 随机 双曲线 SVG 坐标 */
 const curveGeo = computed(() => {
-  const pts = weeklyReport.value?.curvePoints ?? []
+  const pts = simReport.value?.curve ?? []
   if (pts.length === 0) {
-    return { poly: '', zeroY: 80, minVal: 0, maxVal: 0, dots: [] as Array<{ x: number; y: number; period: string; cumProfit: number; dayProfit: number }> }
+    return {
+      modelPoly: '',
+      randomPoly: '',
+      zeroY: 80,
+      minVal: 0,
+      maxVal: 0,
+      ticks: [] as Array<{ x: number; label: string }>,
+    }
   }
-  const vals = pts.map((p) => p.cumProfit)
-  const minVal = Math.min(0, ...vals)
-  const maxVal = Math.max(0, ...vals)
+  const allVals = [0, ...pts.map((p) => p.model), ...pts.map((p) => p.random)]
+  const minVal = Math.min(...allVals)
+  const maxVal = Math.max(...allVals)
   const span = Math.max(10, maxVal - minVal)
 
-  const padL = 58
+  const padL = 62
   const padR = 16
   const padT = 16
   const padB = 24
-  const width = 660
-  const height = 164
+  const width = 680
+  const height = 172
   const innerW = width - padL - padR
   const innerH = height - padT - padB
 
+  const toX = (idx: number) => padL + (pts.length === 1 ? innerW / 2 : (idx / (pts.length - 1)) * innerW)
   const toY = (v: number) => padT + ((maxVal - v) / span) * innerH
-  const zeroY = toY(0)
 
-  const dots = pts.map((p, idx) => ({
-    x: padL + (pts.length === 1 ? innerW / 2 : (idx / (pts.length - 1)) * innerW),
-    y: toY(p.cumProfit),
-    period: p.period,
-    cumProfit: p.cumProfit,
-    dayProfit: p.dayProfit,
-  }))
+  const modelPoly = pts.map((p, i) => `${toX(i).toFixed(1)},${toY(p.model).toFixed(1)}`).join(' ')
+  const randomPoly = pts.map((p, i) => `${toX(i).toFixed(1)},${toY(p.random).toFixed(1)}`).join(' ')
+  const ticks = pts
+    .map((p, i) => ({ x: toX(i), label: p.period.slice(-3), show: i % 7 === 0 || i === pts.length - 1 }))
+    .filter((t) => t.show)
 
-  return {
-    poly: dots.map((d) => `${d.x.toFixed(1)},${d.y.toFixed(1)}`).join(' '),
-    zeroY,
-    minVal,
-    maxVal,
-    dots,
-  }
+  return { modelPoly, randomPoly, zeroY: toY(0), minVal, maxVal, ticks }
 })
 
 function toggleWeek(wk: number) {
   expandedWeek.value = expandedWeek.value === wk ? null : wk
 }
 
-function money(v: number, sign = false): string {
-  const abs = Math.abs(v).toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
-  if (sign) {
-    if (v > 0) return `+¥${abs}`
-    if (v < 0) return `-¥${abs}`
-  }
+function money(v: number, sign = false) {
+  const abs = Math.abs(v).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+  if (sign && v > 0) return `+¥${abs}`
   return v < 0 ? `-¥${abs}` : `¥${abs}`
 }
 
-function pct(r: number, sign = false): string {
-  const prefix = sign && r > 0 ? '+' : ''
-  return `${prefix}${(r * 100).toFixed(1)}%`
+function pct(r: number, sign = false) {
+  return `${sign && r > 0 ? '+' : ''}${(r * 100).toFixed(1)}%`
 }
 </script>
 
@@ -116,9 +109,9 @@ function pct(r: number, sign = false): string {
     <div class="page-inner">
       <section class="card head-bar">
         <div>
-          <h2>二字定 + 三字定 + 四字定 · 7天周期盈利实测</h2>
+          <h2>7天周期平投盈亏（每期都打 · 不止盈 · 模型 vs 随机对照）</h2>
           <p class="sub-desc">
-            严格按每期 ≤30 组回测真实历史开奖（无未来函数）：二字定负责周内高频回血止盈，三/四字定全程 1 倍最小成本平挂博爆发。
+            严格按每期都打、平投 1 倍、中奖也不停手来核算真实盈亏，并带入虚拟本金检测会不会打穿（破产），与纯随机选号同场对比。
           </p>
         </div>
 
@@ -129,7 +122,7 @@ function pct(r: number, sign = false): string {
             :class="{ 'is-on': viewMode === 'weekly' }"
             @click="viewMode = 'weekly'"
           >
-            7天周期实测账单
+            7天历史实测
           </button>
           <button
             type="button"
@@ -147,44 +140,14 @@ function pct(r: number, sign = false): string {
         <button type="button" class="chip-btn" @click="refresh">重试</button>
       </div>
 
-      <!-- ==================== 7天周期实测 ==================== -->
       <template v-if="viewMode === 'weekly'">
+        <!-- 参数设置区 -->
         <section class="card param-card">
-          <div class="param-row">
-            <div class="p-group">
-              <span class="p-lbl">2/3/4字定配比</span>
-              <div class="pill-row">
-                <button
-                  v-for="k in ['pyramid_22_5_3', 'steady_24_4_2', 'dual_20_6_4'] as ComboPortfolioMode[]"
-                  :key="k"
-                  type="button"
-                  class="chip-btn"
-                  :class="{ 'is-on': portfolioMode === k }"
-                  @click="setPortfolioMode(k)"
-                >
-                  {{ PORTFOLIO_METAS[k].name.split('（')[0] }}
-                </button>
-              </div>
-            </div>
+          <PlaySetup />
 
+          <div class="param-row border-t">
             <div class="p-group">
-              <span class="p-lbl">每期总组数</span>
-              <div class="pill-row">
-                <button
-                  v-for="n in [20, 25, 30]"
-                  :key="n"
-                  type="button"
-                  class="chip-btn"
-                  :class="{ 'is-on': maxLines === n }"
-                  @click="setMaxLines(n)"
-                >
-                  {{ n }}组
-                </button>
-              </div>
-            </div>
-
-            <div class="p-group">
-              <span class="p-lbl">回测周数</span>
+              <span class="p-lbl">测试周数</span>
               <div class="pill-row">
                 <button
                   v-for="w in [8, 12, 20]"
@@ -198,185 +161,173 @@ function pct(r: number, sign = false): string {
                 </button>
               </div>
             </div>
-          </div>
 
-          <div class="param-row border-t">
-            <div class="p-group">
-              <span class="p-lbl">分层资金节奏</span>
-              <div class="pill-row">
-                <button
-                  v-for="sp in Object.values(STAKE_PACES)"
-                  :key="sp.id"
-                  type="button"
-                  class="chip-btn"
-                  :class="{ 'is-on': pace === sp.id }"
-                  @click="pace = sp.id"
-                >
-                  {{ sp.name.split('（')[0] }}
-                </button>
-              </div>
-            </div>
+            <label class="num-field">
+              <span>单注金额(元)</span>
+              <input v-model.number="unitModel" type="number" min="0.5" step="0.5" class="field-input" />
+            </label>
 
-            <label class="toggle-lbl">
-              <input v-model="stopOnWeekProfit" type="checkbox" />
-              <span>当周净利转正立即止盈休战（省去剩余天数成本）</span>
+            <label class="num-field">
+              <span>当前玩法赔率(1:X)</span>
+              <input v-model.number="currentOdds" type="number" min="10" step="10" class="field-input" />
             </label>
-          </div>
 
-          <div class="param-row border-t">
             <label class="num-field">
-              <span>单组基数(元)</span>
-              <input v-model.number="unitPrice" type="number" min="0.5" step="0.5" class="field-input" />
-            </label>
-            <label class="num-field">
-              <span>二字定赔率(1:X)</span>
-              <input v-model.number="odds2" type="number" min="50" max="100" step="1" class="field-input" />
-            </label>
-            <label class="num-field">
-              <span>三字定赔率(1:X)</span>
-              <input v-model.number="odds3" type="number" min="500" max="1050" step="10" class="field-input" />
-            </label>
-            <label class="num-field">
-              <span>四字定赔率(1:X)</span>
-              <input v-model.number="odds4" type="number" min="5000" max="10500" step="100" class="field-input" />
+              <span>虚拟本金(元)</span>
+              <input v-model.number="bankrollModel" type="number" min="100" step="500" class="field-input" />
             </label>
           </div>
         </section>
 
-        <div v-if="loading && !weeklyReport" class="loading-box">正在按 7 天一周期核算二/三/四字定历史盈亏…</div>
+        <div v-if="loading && !simReport" class="loading-box">正在运行历史每期平投对比…</div>
 
-        <template v-if="weeklyReport">
-          <section class="kpi-grid">
-            <div class="kpi-card">
-              <span class="kpi-lbl">总累计净盈亏</span>
-              <strong
-                class="kpi-val mono"
-                :class="weeklyReport.netProfit >= 0 ? 'is-profit' : 'is-loss'"
-              >
-                {{ money(weeklyReport.netProfit, true) }}
-              </strong>
-              <span class="kpi-sub">
-                投资回报率 <b :class="weeklyReport.roi >= 0 ? 'is-profit' : 'is-loss'">{{ pct(weeklyReport.roi, true) }}</b>
-              </span>
+        <template v-if="simReport">
+          <!-- 压力警示条（破产 / 最大连黑 / 回本门槛） -->
+          <section
+            class="pressure-bar"
+            :class="simReport.model.bustPeriod ? 'is-bust' : simReport.model.net >= 0 ? 'is-ok' : 'is-warn'"
+          >
+            <div class="p-line">
+              <strong>本金压力测试（初始 ¥{{ simReport.bankroll.toLocaleString() }}）：</strong>
+              <template v-if="simReport.model.bustPeriod">
+                <span class="red">
+                  已在第 {{ simReport.model.bustPeriod }} 期本金不足破产！（最低余额 {{ money(simReport.model.minBalance) }}）
+                </span>
+              </template>
+              <template v-else>
+                <span>
+                  未破产，期末余额 <b class="mono">{{ money(simReport.model.finalBalance) }}</b>（最低余额 {{ money(simReport.model.minBalance) }}）
+                </span>
+              </template>
             </div>
-
-            <div class="kpi-card">
-              <span class="kpi-lbl">盈利周数 / 总周数</span>
-              <strong class="kpi-val mono is-gold">
-                {{ weeklyReport.profitableWeeks }} / {{ weeklyReport.totalWeeks }} 周
-              </strong>
-              <span class="kpi-sub">周盈利达成率 <b>{{ pct(weeklyReport.weekWinRate) }}</b></span>
-            </div>
-
-            <div class="kpi-card">
-              <span class="kpi-lbl">平均单周实际投入</span>
-              <strong class="kpi-val mono is-cyan">{{ money(weeklyReport.avgWeekCost) }}</strong>
-              <span class="kpi-sub">最快第1天止盈仅花 {{ money(weeklyReport.minWeekCost) }}</span>
-            </div>
-
-            <div class="kpi-card">
-              <span class="kpi-lbl">累计命中明细</span>
-              <strong class="kpi-val mono small-val">
-                二字 <em class="is-profit">{{ weeklyReport.hit2Total }}</em> · 三字 <em class="is-gold">{{ weeklyReport.hit3Total }}</em> · 四字 <em class="is-cyan">{{ weeklyReport.hit4Total }}</em>
-              </strong>
-              <span class="kpi-sub">总投入 {{ money(weeklyReport.totalCost) }} / 总奖金 {{ money(weeklyReport.totalPrize) }}</span>
+            <div class="p-meta mono">
+              每期固定花 {{ money(simReport.costPerPeriod) }}（{{ simReport.combos }}注）·
+              {{ simReport.totalPeriods }}期至少要中 <b>{{ simReport.breakEvenHits }}</b> 期才能回本（理论随机期望 {{ simReport.theoryExpectedHits }} 期）·
+              模型最长连黑 <b>{{ simReport.model.longestLoseStreak }}</b> 期
             </div>
           </section>
 
-          <!-- 累计盈亏走势曲线 -->
+          <!-- 模型 vs 随机 核心对比 KPI -->
+          <section class="compare-grid">
+            <div class="card side-card is-model">
+              <div class="side-head">
+                <span class="dot is-gold" />
+                <h3>模型 + 运气选号</h3>
+                <span class="mono" :class="simReport.model.net >= 0 ? 'green' : 'red'">
+                  {{ money(simReport.model.net, true) }} ({{ pct(simReport.model.roi, true) }})
+                </span>
+              </div>
+              <div class="side-stats mono">
+                <div><span>命中期数</span><b>{{ simReport.model.hits }} / {{ simReport.totalPeriods }}</b></div>
+                <div><span>盈利周数</span><b>{{ simReport.model.profitableWeeks }} / {{ simReport.totalWeeks }} 周</b></div>
+                <div><span>最大回撤</span><b class="red">{{ money(simReport.model.maxDrawdown) }}</b></div>
+                <div><span>最长连黑</span><b>{{ simReport.model.longestLoseStreak }} 期</b></div>
+              </div>
+            </div>
+
+            <div class="card side-card is-random">
+              <div class="side-head">
+                <span class="dot is-gray" />
+                <h3>纯随机对照组（同注数）</h3>
+                <span class="mono" :class="simReport.random.net >= 0 ? 'green' : 'red'">
+                  {{ money(simReport.random.net, true) }} ({{ pct(simReport.random.roi, true) }})
+                </span>
+              </div>
+              <div class="side-stats mono">
+                <div><span>命中期数</span><b>{{ simReport.random.hits }} / {{ simReport.totalPeriods }}</b></div>
+                <div><span>盈利周数</span><b>{{ simReport.random.profitableWeeks }} / {{ simReport.totalWeeks }} 周</b></div>
+                <div><span>最大回撤</span><b class="red">{{ money(simReport.random.maxDrawdown) }}</b></div>
+                <div><span>最长连黑</span><b>{{ simReport.random.longestLoseStreak }} 期</b></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 模型 vs 随机 资金曲线 -->
           <section class="card">
             <div class="sec-head">
-              <h3>累计净盈亏资金曲线（{{ weeklyReport.totalWeeks }} 周 = {{ weeklyReport.totalWeeks * 7 }} 期）</h3>
-              <span class="muted small">虚线为 0 元保本线，上方为净盈利</span>
+              <h3>累计净盈亏走势：模型 vs 随机对照（每期都打、平投 1 倍）</h3>
+              <div class="legend">
+                <span><i class="swatch is-gold" />模型+运气</span>
+                <span><i class="swatch is-gray" />纯随机对照</span>
+              </div>
             </div>
 
             <div class="curve-wrap">
-              <svg class="curve-svg" viewBox="0 0 660 164">
+              <svg class="curve-svg" viewBox="0 0 680 172">
                 <line
-                  x1="58"
+                  x1="62"
                   :y1="curveGeo.zeroY"
-                  x2="644"
+                  x2="664"
                   :y2="curveGeo.zeroY"
                   stroke="#6e7681"
                   stroke-dasharray="4 4"
                 />
-                <text x="52" :y="curveGeo.zeroY + 3" text-anchor="end" fill="#8b949e" font-size="10">0</text>
-                <text x="52" y="20" text-anchor="end" fill="#3fb950" font-size="9">
+                <text x="56" :y="curveGeo.zeroY + 3" text-anchor="end" fill="#8b949e" font-size="10">0</text>
+                <text x="56" y="20" text-anchor="end" fill="#3fb950" font-size="9">
                   {{ Math.round(curveGeo.maxVal) }}
                 </text>
-                <text x="52" y="142" text-anchor="end" fill="#f85149" font-size="9">
+                <text x="56" y="148" text-anchor="end" fill="#f85149" font-size="9">
                   {{ Math.round(curveGeo.minVal) }}
                 </text>
 
                 <polyline
-                  :points="curveGeo.poly"
+                  :points="curveGeo.randomPoly"
                   fill="none"
-                  :stroke="weeklyReport.netProfit >= 0 ? '#3fb950' : '#f85149'"
+                  stroke="#8b949e"
+                  stroke-width="1.8"
+                  stroke-dasharray="5 3"
+                  stroke-linejoin="round"
+                />
+                <polyline
+                  :points="curveGeo.modelPoly"
+                  fill="none"
+                  stroke="#f0a500"
                   stroke-width="2.3"
                   stroke-linejoin="round"
                 />
 
-                <g v-for="(pt, idx) in curveGeo.dots" :key="pt.period">
-                  <circle
-                    :cx="pt.x"
-                    :cy="pt.y"
-                    r="2.8"
-                    :fill="pt.cumProfit >= 0 ? '#3fb950' : '#f85149'"
-                  >
-                    <title>第 {{ pt.period }} 期 | 当日 {{ money(pt.dayProfit, true) }} | 累计 {{ money(pt.cumProfit, true) }}</title>
-                  </circle>
-                  <text
-                    v-if="idx % 7 === 0 || idx === curveGeo.dots.length - 1"
-                    :x="pt.x"
-                    y="157"
-                    text-anchor="middle"
-                    fill="#6e7681"
-                    font-size="9"
-                  >
-                    {{ pt.period.slice(-3) }}
-                  </text>
-                </g>
+                <text
+                  v-for="t in curveGeo.ticks"
+                  :key="t.x"
+                  :x="t.x"
+                  y="165"
+                  text-anchor="middle"
+                  fill="#6e7681"
+                  font-size="9"
+                >
+                  {{ t.label }}
+                </text>
               </svg>
             </div>
           </section>
 
-          <!-- 逐周盈亏账单 -->
+          <!-- 逐周 7 天明细 -->
           <section class="card">
-            <div class="sec-head">
-              <h3>逐周（每 7 期）实战账单（点击任意一周展开 7 天每日命中与倍数明细）</h3>
-            </div>
-
+            <h3 class="tbl-h3">逐周（每 7 期打满）盈亏对比（点击展开 7 天明细）</h3>
             <div class="week-list">
               <div
-                v-for="wk in weeklyReport.weeksNewestFirst"
+                v-for="wk in simReport.weeksNewestFirst"
                 :key="wk.weekIndex"
                 class="week-box"
-                :class="{ 'is-win-week': wk.profitable }"
+                :class="{ 'is-win': wk.modelProfit > 0 }"
               >
                 <button type="button" class="week-summary" @click="toggleWeek(wk.weekIndex)">
-                  <div class="wk-title">
+                  <div class="wk-col">
                     <strong class="mono">{{ wk.label }}</strong>
                     <small class="muted">{{ wk.startPeriod }} ~ {{ wk.endPeriod }}</small>
                   </div>
 
-                  <div>
-                    <span v-if="wk.stoppedEarlyOnDay" class="stop-pill">
-                      第 {{ wk.stoppedEarlyOnDay }} 天命中二字定止盈（休战省 {{ 7 - wk.stoppedEarlyOnDay }} 天）
-                    </span>
-                    <span v-else-if="wk.profitable" class="stop-pill">第 7 天命中止盈</span>
-                    <span v-else class="muted small">本周 7 天未触及止盈</span>
+                  <div class="wk-mid mono">
+                    <span>周投入 {{ money(wk.cost) }}</span>
+                    <span>模型中 <b>{{ wk.modelHits }}</b> 期</span>
+                    <span class="muted">随机中 {{ wk.randomHits }} 期</span>
                   </div>
 
-                  <div class="wk-nums mono">
-                    <span>成本 {{ money(wk.weekCost) }}</span>
-                    <span>奖金 <b class="is-gold">{{ money(wk.weekPrize) }}</b></span>
-                  </div>
-
-                  <div class="wk-profit">
-                    <strong class="mono" :class="wk.weekProfit >= 0 ? 'is-profit' : 'is-loss'">
-                      {{ money(wk.weekProfit, true) }}
+                  <div class="wk-right mono">
+                    <strong :class="wk.modelProfit >= 0 ? 'green' : 'red'">
+                      模型 {{ money(wk.modelProfit, true) }}
                     </strong>
-                    <small class="muted">{{ expandedWeek === wk.weekIndex ? '收起' : '7天明细' }}</small>
+                    <small class="muted">随机 {{ money(wk.randomProfit, true) }}</small>
                   </div>
                 </button>
 
@@ -387,37 +338,26 @@ function pct(r: number, sign = false): string {
                         <th>周进度</th>
                         <th>期号</th>
                         <th>开奖前四</th>
-                        <th>分层打法（≤30组）</th>
-                        <th>当日成本</th>
-                        <th>中奖详情</th>
-                        <th>本周累计盈亏</th>
+                        <th>当期成本</th>
+                        <th>模型命中</th>
+                        <th>随机命中</th>
+                        <th>模型本周累计</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr
-                        v-for="d in wk.days"
-                        :key="d.period"
-                        :class="{ 'is-rest': d.skippedByTakeProfit, 'is-hit': d.prize > 0 }"
-                      >
+                      <tr v-for="d in wk.days" :key="d.period" :class="{ 'is-hit': d.modelHit }">
                         <td>第{{ d.dayIndex }}天</td>
                         <td>{{ d.period }}</td>
-                        <td class="is-gold">{{ d.actual4Str }}</td>
-                        <td>
-                          <template v-if="d.skippedByTakeProfit">已盈利止盈休战</template>
-                          <template v-else>
-                            二字{{ d.n2 }}组×{{ d.m2 }}倍 + 三字{{ d.n3 }}组×1倍 + 四字{{ d.n4 }}组×1倍
-                          </template>
+                        <td class="gold">{{ d.actual4Str }}</td>
+                        <td>{{ money(d.cost) }}</td>
+                        <td :class="d.modelHit ? 'green' : 'muted'">
+                          {{ d.modelHit ? `中 ${money(d.modelPrize)}` : '未中' }}
                         </td>
-                        <td>{{ d.skippedByTakeProfit ? '¥0' : money(d.cost) }}</td>
-                        <td>
-                          <template v-if="d.prize > 0">
-                            <b class="is-profit">{{ money(d.prize) }}</b>
-                            <small class="matched-codes">({{ d.matchedCodes5.join(' ') }})</small>
-                          </template>
-                          <template v-else>—</template>
+                        <td :class="d.randomHit ? 'cyan' : 'muted'">
+                          {{ d.randomHit ? `中 ${money(d.randomPrize)}` : '未中' }}
                         </td>
-                        <td :class="d.weekCumProfit >= 0 ? 'is-profit' : 'is-loss'">
-                          {{ money(d.weekCumProfit, true) }}
+                        <td :class="d.modelWeekCum >= 0 ? 'green' : 'red'">
+                          {{ money(d.modelWeekCum, true) }}
                         </td>
                       </tr>
                     </tbody>
@@ -429,43 +369,35 @@ function pct(r: number, sign = false): string {
         </template>
       </template>
 
-      <!-- ==================== 我的手动记账单 ==================== -->
+      <!-- ==================== 我的手动模拟单 ==================== -->
       <template v-else>
-        <section class="kpi-grid">
-          <div class="kpi-card">
-            <span class="kpi-lbl">已开奖净盈亏</span>
-            <strong class="kpi-val mono" :class="mySummary.netProfit >= 0 ? 'is-profit' : 'is-loss'">
-              {{ money(mySummary.netProfit, true) }}
-            </strong>
-            <span class="kpi-sub">已结算 {{ mySummary.settledCount }} 单 · 待开奖 {{ mySummary.pendingCount }} 单</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-lbl">累计投入成本</span>
-            <strong class="kpi-val mono">{{ money(mySummary.totalCost) }}</strong>
-            <span class="kpi-sub">每单严控 ≤30 组</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-lbl">累计中奖金额</span>
-            <strong class="kpi-val mono is-gold">{{ money(mySummary.totalPrize) }}</strong>
-            <span class="kpi-sub">中奖 {{ mySummary.winCount }} 单</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-lbl">已结算回报率</span>
-            <strong class="kpi-val mono is-cyan">{{ pct(mySummary.roi, true) }}</strong>
-            <span class="kpi-sub">本地浏览器自动持久化</span>
+        <section class="compare-grid">
+          <div class="card side-card">
+            <div class="side-head">
+              <h3>我的模拟单汇总</h3>
+              <span class="mono" :class="mySummary.net >= 0 ? 'green' : 'red'">
+                {{ money(mySummary.net, true) }} ({{ pct(mySummary.roi, true) }})
+              </span>
+            </div>
+            <div class="side-stats mono">
+              <div><span>总单数</span><b>{{ mySummary.total }}（待开 {{ mySummary.pending }}）</b></div>
+              <div><span>命中单数</span><b class="green">{{ mySummary.wins }} / {{ mySummary.settled }}</b></div>
+              <div><span>累计投入</span><b>{{ money(mySummary.totalCost) }}</b></div>
+              <div><span>累计奖金</span><b class="gold">{{ money(mySummary.totalPrize) }}</b></div>
+            </div>
           </div>
         </section>
 
         <section class="card">
           <div class="sec-head">
-            <h3>我的二/三/四字定模拟单</h3>
+            <h3>我的模拟打码记录</h3>
             <button v-if="settledTickets.length > 0" type="button" class="chip-btn" @click="clearTickets">
               清空记录
             </button>
           </div>
 
           <div v-if="settledTickets.length === 0" class="empty-box">
-            还没有记录。在「今日≤30组」页面点击「记入今日模拟打码」，开奖后这里会自动按二/三/四字定赔率结算盈亏。
+            还没有记录。在「选号预测」页点「记入模拟单」，开奖后这里会自动结算盈亏。
           </div>
 
           <div v-else class="ticket-list">
@@ -473,7 +405,7 @@ function pct(r: number, sign = false): string {
               <div class="t-head">
                 <div>
                   <strong class="mono">第 {{ t.targetPeriod }} 期</strong>
-                  <span class="t-strat">{{ t.modeName }}</span>
+                  <span class="t-lbl">{{ t.playLabel }}</span>
                   <small class="muted">{{ t.createdAt }}</small>
                 </div>
                 <div class="t-right">
@@ -481,27 +413,25 @@ function pct(r: number, sign = false): string {
                     class="status-pill"
                     :class="t.status === 'won' ? 'is-won' : t.status === 'lost' ? 'is-lost' : 'is-pending'"
                   >
-                    {{ t.status === 'won' ? '已中奖' : t.status === 'lost' ? '未中' : '待开奖' }}
+                    {{ t.status === 'won' ? '中奖' : t.status === 'lost' ? '未中' : '待开奖' }}
                   </span>
                   <button type="button" class="del-btn" @click="removeTicket(t.id)">删除</button>
                 </div>
               </div>
 
-              <div class="t-codes mono">
-                号码({{ t.totalLines }}组)：{{ t.lines.map((l) => l.code5).join(' ') }}
-                <div v-if="t.actual4Str" class="muted">
-                  开奖前四：<b>{{ t.actual4Str }}</b>
-                  <span v-if="t.matchedCodes5.length > 0" class="is-profit">
-                    · 命中：{{ t.matchedCodes5.join(' ') }}
-                  </span>
-                </div>
+              <div class="t-body mono">
+                选号：
+                <span v-for="(arr, p) in t.picks" :key="p" class="pick-seg">
+                  {{ ['万', '千', '百', '十'][p] }}:{{ t.mask[p] ? arr.join('') : 'X' }}
+                </span>
+                <div v-if="t.actual4Str" class="muted">实际开奖前四：<b>{{ t.actual4Str }}</b></div>
               </div>
 
               <div class="t-foot mono">
-                <span>本期投入 {{ money(t.cost) }}</span>
+                <span>{{ t.combos }}注 × ¥{{ t.unitPrice }} = 成本 {{ money(t.cost) }}</span>
                 <span v-if="t.status !== 'pending'">
-                  中奖 {{ money(t.prize) }} · 盈亏
-                  <b :class="t.profit >= 0 ? 'is-profit' : 'is-loss'">{{ money(t.profit, true) }}</b>
+                  奖金 {{ money(t.prize) }} · 盈亏
+                  <b :class="t.profit >= 0 ? 'green' : 'red'">{{ money(t.profit, true) }}</b>
                 </span>
               </div>
             </div>
@@ -518,7 +448,6 @@ function pct(r: number, sign = false): string {
   overflow-y: auto;
   padding: 14px;
 }
-
 .page-inner {
   max-width: 1120px;
   margin: 0 auto;
@@ -527,14 +456,12 @@ function pct(r: number, sign = false): string {
   gap: 14px;
   padding-bottom: 24px;
 }
-
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 16px;
 }
-
 .head-bar {
   display: flex;
   justify-content: space-between;
@@ -542,18 +469,15 @@ function pct(r: number, sign = false): string {
   flex-wrap: wrap;
   gap: 12px;
 }
-
 .head-bar h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
 }
-
 .sub-desc {
   margin: 4px 0 0;
   font-size: 12px;
   color: var(--text-muted);
 }
-
 .mode-tabs {
   display: inline-flex;
   background: var(--bg);
@@ -562,66 +486,46 @@ function pct(r: number, sign = false): string {
   padding: 3px;
   gap: 4px;
 }
-
 .mode-btn {
   padding: 7px 14px;
   border-radius: 6px;
   font-size: 13px;
   color: var(--text-secondary);
 }
-
 .mode-btn.is-on {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
   font-weight: 700;
 }
-
 .param-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
-
 .param-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 14px;
 }
-
 .border-t {
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
 }
-
 .p-group {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
-
 .p-lbl {
   font-size: 12px;
   color: var(--text-secondary);
 }
-
 .pill-row {
   display: flex;
   gap: 6px;
-  flex-wrap: wrap;
 }
-
-.toggle-lbl {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--success);
-  font-weight: 600;
-  cursor: pointer;
-}
-
 .num-field {
   display: inline-flex;
   align-items: center;
@@ -629,62 +533,84 @@ function pct(r: number, sign = false): string {
   font-size: 12px;
   color: var(--text-secondary);
 }
-
 .num-field input {
-  width: 82px;
+  width: 84px;
   padding: 5px 8px;
   font-size: 13px;
 }
-
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.kpi-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
+.pressure-bar {
   border-radius: 10px;
-  padding: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
+  font-size: 13px;
 }
-
-.kpi-lbl {
+.pressure-bar.is-bust {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+}
+.pressure-bar.is-warn {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.pressure-bar.is-ok {
+  border-color: color-mix(in srgb, var(--success) 55%, var(--border));
+}
+.p-meta {
   font-size: 12px;
   color: var(--text-secondary);
 }
-
-.kpi-val {
-  font-size: 21px;
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
-.kpi-val.small-val {
-  font-size: 16px;
+.side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  margin-bottom: 12px;
 }
-.kpi-val em {
-  font-style: normal;
+.side-head h3 {
+  margin: 0;
+  font-size: 15px;
+  margin-right: auto;
 }
-
-.kpi-sub {
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.dot.is-gold {
+  background: var(--accent);
+}
+.dot.is-gray {
+  background: #8b949e;
+}
+.side-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.side-stats > div {
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.side-stats span {
   font-size: 11px;
   color: var(--text-muted);
 }
-
-.is-profit {
-  color: var(--success);
+.side-stats b {
+  font-size: 15px;
 }
-.is-loss {
-  color: var(--danger);
-}
-.is-gold {
-  color: var(--accent);
-}
-.is-cyan {
-  color: var(--info);
-}
-
 .sec-head {
   display: flex;
   justify-content: space-between;
@@ -693,88 +619,91 @@ function pct(r: number, sign = false): string {
   gap: 8px;
   margin-bottom: 10px;
 }
-
-.sec-head h3 {
+.sec-head h3,
+.tbl-h3 {
   margin: 0;
   font-size: 15px;
 }
-
+.tbl-h3 {
+  margin-bottom: 10px;
+}
+.legend {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.swatch {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.swatch.is-gold {
+  background: var(--accent);
+}
+.swatch.is-gray {
+  background: #8b949e;
+}
 .curve-wrap {
   overflow-x: auto;
 }
-
 .curve-svg {
   width: 100%;
   min-width: 500px;
-  height: 164px;
+  height: 172px;
   display: block;
 }
-
 .week-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-
 .week-box {
   background: var(--bg);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   overflow: hidden;
 }
-
-.week-box.is-win-week {
+.week-box.is-win {
   border-color: color-mix(in srgb, var(--success) 50%, var(--border-subtle));
 }
-
 .week-summary {
   width: 100%;
   text-align: left;
-  padding: 11px 14px;
+  padding: 10px 14px;
   display: grid;
-  grid-template-columns: 145px 1fr 205px 110px;
+  grid-template-columns: 150px 1fr 160px;
   align-items: center;
   gap: 10px;
 }
-
-.wk-title,
-.wk-profit {
+.wk-col,
+.wk-right {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.wk-profit {
+.wk-right {
   align-items: flex-end;
 }
-
-.stop-pill {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--success) 16%, transparent);
-  color: var(--success);
-}
-
-.wk-nums {
+.wk-mid {
   display: flex;
-  gap: 12px;
+  gap: 14px;
+  flex-wrap: wrap;
   font-size: 12px;
-  color: var(--text-secondary);
 }
-
 .week-detail {
   padding: 10px 12px;
   border-top: 1px solid var(--border-subtle);
   background: var(--surface-raised);
   overflow-x: auto;
 }
-
 .day-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
 }
-
 .day-table th,
 .day-table td {
   padding: 6px 8px;
@@ -782,29 +711,17 @@ function pct(r: number, sign = false): string {
   border-bottom: 1px solid var(--border-subtle);
   white-space: nowrap;
 }
-
 .day-table th {
   color: var(--text-muted);
-}
-
-.day-table tr.is-rest {
-  opacity: 0.45;
 }
 .day-table tr.is-hit {
   background: color-mix(in srgb, var(--success) 10%, transparent);
 }
-
-.matched-codes {
-  margin-left: 6px;
-  color: var(--accent);
-}
-
 .ticket-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-
 .ticket-item {
   background: var(--bg);
   border: 1px solid var(--border-subtle);
@@ -814,7 +731,6 @@ function pct(r: number, sign = false): string {
   flex-direction: column;
   gap: 8px;
 }
-
 .t-head,
 .t-foot {
   display: flex;
@@ -823,19 +739,16 @@ function pct(r: number, sign = false): string {
   flex-wrap: wrap;
   gap: 8px;
 }
-
-.t-strat {
+.t-lbl {
   margin: 0 8px;
   font-size: 12px;
   color: var(--accent);
 }
-
 .t-right {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-
 .status-pill {
   font-size: 11px;
   padding: 2px 8px;
@@ -854,25 +767,22 @@ function pct(r: number, sign = false): string {
   background: color-mix(in srgb, var(--info) 16%, transparent);
   color: var(--info);
 }
-
 .del-btn {
   font-size: 11px;
   color: var(--text-muted);
 }
-
-.t-codes {
+.t-body {
   font-size: 12px;
-  line-height: 1.6;
-  word-break: break-all;
 }
-
+.pick-seg {
+  margin-right: 10px;
+}
 .t-foot {
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
   font-size: 12px;
   color: var(--text-secondary);
 }
-
 .empty-box,
 .loading-box {
   padding: 36px 16px;
@@ -880,7 +790,6 @@ function pct(r: number, sign = false): string {
   color: var(--text-muted);
   font-size: 13px;
 }
-
 .error-bar {
   display: flex;
   justify-content: space-between;
@@ -890,32 +799,30 @@ function pct(r: number, sign = false): string {
   border: 1px solid var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
-
 .mono {
   font-family: var(--font-mono);
 }
 .muted {
   color: var(--text-muted);
 }
-.small {
-  font-size: 11px;
+.gold {
+  color: var(--accent);
 }
-
-@media (max-width: 900px) {
-  .kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+.green {
+  color: var(--success);
+}
+.red {
+  color: var(--danger);
+}
+.cyan {
+  color: var(--info);
+}
+@media (max-width: 820px) {
+  .compare-grid {
+    grid-template-columns: 1fr;
   }
   .week-summary {
     grid-template-columns: 1fr 1fr;
-  }
-}
-
-@media (max-width: 560px) {
-  .page-scroll {
-    padding: 10px;
-  }
-  .kpi-grid {
-    grid-template-columns: 1fr;
   }
 }
 </style>
