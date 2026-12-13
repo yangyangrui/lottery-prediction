@@ -6,8 +6,10 @@ import {
   buildBacktestRow,
   buildDuplex,
   computePositionDetails,
+  DEFAULT_FACTORS,
   tierOf,
   type DuplexSettings,
+  type FactorSwitches,
   type PositionDetail,
   type PosMask,
   type Tier,
@@ -15,7 +17,6 @@ import {
 
 const CACHE_KEY = 'plw_recent_history_v4'
 const CACHE_TTL_MS = 5 * 60 * 1000
-/** 最多回测 20 周 */
 const MAX_EVAL = 140
 
 const records = shallowRef<PlwRecord[]>([])
@@ -25,8 +26,11 @@ const initialized = shallowRef(false)
 
 const mask = shallowRef<PosMask>([true, true, false, false])
 const codesPerPos = shallowRef(4)
+/** 默认缩水上限 30 注（0 = 全展开不缩水） */
+const maxCombos = shallowRef(30)
 const luck = shallowRef(0.3)
 const seed = shallowRef(1)
+const factors = shallowRef<FactorSwitches>({ ...DEFAULT_FACTORS })
 const evalWeeks = shallowRef(12)
 const unitPrice = shallowRef(2)
 const odds = shallowRef<OddsTable>({ 2: 95, 3: 950, 4: 9500 })
@@ -85,15 +89,16 @@ function nextPeriodString(period: string): string {
 const latestRecord = computed(() => records.value[0] ?? null)
 const chronological = computed(() => [...records.value].reverse())
 
-/** 算法概率只和开奖数据有关，缓存起来；调运气/码数时不用重算 */
+/** 算法概率随历史和因子开关缓存 */
 const detailsByT = computed(() => {
   const chrono = chronological.value
   const len = chrono.length
+  const f = factors.value
   const map = new Map<number, PositionDetail[]>()
   if (len < 30) return map
   const startT = Math.max(25, len - MAX_EVAL)
   for (let t = startT; t <= len; t += 1) {
-    map.set(t, computePositionDetails(chrono.slice(0, t)))
+    map.set(t, computePositionDetails(chrono.slice(0, t), f))
   }
   return map
 })
@@ -101,8 +106,10 @@ const detailsByT = computed(() => {
 const settings = computed<DuplexSettings>(() => ({
   mask: mask.value,
   codesPerPos: codesPerPos.value,
+  maxCombos: maxCombos.value,
   luck: luck.value,
   seed: seed.value,
+  factors: factors.value,
 }))
 
 const nextDetails = computed(() => detailsByT.value.get(chronological.value.length) ?? null)
@@ -144,6 +151,24 @@ function toggleMaskPos(i: number) {
   mask.value = next
 }
 
+function toggleFactor(key: keyof FactorSwitches) {
+  factors.value = { ...factors.value, [key]: !factors.value[key] }
+}
+
+/** 一键重置全部模拟参数到默认状态 */
+function resetDefaults() {
+  mask.value = [true, true, false, false]
+  codesPerPos.value = 4
+  maxCombos.value = 30
+  luck.value = 0.3
+  seed.value = 1
+  factors.value = { ...DEFAULT_FACTORS }
+  evalWeeks.value = 12
+  unitPrice.value = 2
+  odds.value = { 2: 95, 3: 950, 4: 9500 }
+  bankroll.value = 2000
+}
+
 export function useLotteryData() {
   if (!initialized.value && !loading.value) void loadHistory(false)
 
@@ -154,8 +179,10 @@ export function useLotteryData() {
     errorText: readonly(errorText),
     mask: readonly(mask),
     codesPerPos: readonly(codesPerPos),
+    maxCombos: readonly(maxCombos),
     luck: readonly(luck),
     seed: readonly(seed),
+    factors: readonly(factors),
     evalWeeks: readonly(evalWeeks),
     unitPrice: readonly(unitPrice),
     odds: readonly(odds),
@@ -165,8 +192,13 @@ export function useLotteryData() {
     backtestRows,
     simReport,
     toggleMaskPos,
+    toggleFactor,
+    resetDefaults,
     setCodesPerPos: (n: number) => {
       if (n >= 3 && n <= 5) codesPerPos.value = n
+    },
+    setMaxCombos: (n: number) => {
+      maxCombos.value = Math.max(0, Math.trunc(n))
     },
     setLuck: (v: number) => {
       luck.value = Math.max(0, Math.min(1, v))

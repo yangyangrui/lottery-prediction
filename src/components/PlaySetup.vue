@@ -2,9 +2,31 @@
 import { computed } from 'vue'
 
 import { useLotteryData } from '@/composables/useLotteryData'
-import { FOUR_POSITIONS, playLabelOf } from '@/utils/fourDigitEngine'
+import { FOUR_POSITIONS, playLabelOf, type FactorSwitches } from '@/utils/fourDigitEngine'
 
-const { mask, codesPerPos, luck, seed, toggleMaskPos, setCodesPerPos, setLuck, reroll } = useLotteryData()
+const {
+  mask,
+  codesPerPos,
+  maxCombos,
+  luck,
+  seed,
+  factors,
+  toggleMaskPos,
+  toggleFactor,
+  setCodesPerPos,
+  setMaxCombos,
+  setLuck,
+  reroll,
+  resetDefaults,
+} = useLotteryData()
+
+const FACTOR_ITEMS: Array<{ key: keyof FactorSwitches; label: string; tip: string }> = [
+  { key: 'omissionRevert', label: '欠出遗漏', tip: '45期欠出均值回归 + 5~20期黄金遗漏回补' },
+  { key: 'markov', label: '马尔可夫转移', tip: '上期数字到下期数字的同位/跨位转移概率' },
+  { key: 'diagonalNeighbor', label: '斜连/邻重', tip: '民间走势规律：重号、±1邻号、3→4→5斜连码' },
+  { key: 'mirrorPair', label: '对码/合10', tip: '民间对码(0-5/1-6/2-7/3-8/4-9)与合10码' },
+  { key: 'patternFilter', label: '形态缩水(和跨AC)', tip: '剔除豹子、极端和值与低AC废号' },
+]
 
 const luckPct = computed({
   get: () => Math.round(luck.value * 100),
@@ -23,7 +45,7 @@ const luckLabel = computed(() => {
 <template>
   <div class="setup">
     <div class="row">
-      <span class="lbl">定位位置（选 2~4 个）</span>
+      <span class="lbl">定位位置（2~4位）</span>
       <div class="pos-toggles">
         <button
           v-for="(name, i) in FOUR_POSITIONS"
@@ -37,10 +59,11 @@ const luckLabel = computed(() => {
         </button>
       </div>
       <span class="play-label">{{ playLabelOf(mask) }}</span>
+      <button type="button" class="reset-btn" @click="resetDefaults">↺ 重置默认</button>
     </div>
 
     <div class="row">
-      <span class="lbl">每位选几个号</span>
+      <span class="lbl">每位选号 &amp; 缩水上限</span>
       <div class="seg">
         <button
           v-for="n in [3, 4, 5]"
@@ -50,7 +73,41 @@ const luckLabel = computed(() => {
           :class="{ 'is-on': codesPerPos === n }"
           @click="setCodesPerPos(n)"
         >
-          {{ n }} 码
+          每位{{ n }}码
+        </button>
+      </div>
+      <div class="seg">
+        <button
+          v-for="opt in [
+            { v: 10, t: '≤10注' },
+            { v: 20, t: '≤20注' },
+            { v: 30, t: '≤30注' },
+            { v: 0, t: '不缩水(全展开)' },
+          ]"
+          :key="opt.v"
+          type="button"
+          class="seg-btn"
+          :class="{ 'is-on': maxCombos === opt.v }"
+          @click="setMaxCombos(opt.v)"
+        >
+          {{ opt.t }}
+        </button>
+      </div>
+    </div>
+
+    <div class="row">
+      <span class="lbl">规律/统计因子</span>
+      <div class="factor-pills">
+        <button
+          v-for="item in FACTOR_ITEMS"
+          :key="item.key"
+          type="button"
+          class="f-btn"
+          :class="{ 'is-on': factors[item.key] }"
+          :title="item.tip"
+          @click="toggleFactor(item.key)"
+        >
+          {{ factors[item.key] ? '✓ ' : '' }}{{ item.label }}
         </button>
       </div>
     </div>
@@ -80,15 +137,15 @@ const luckLabel = computed(() => {
 .lbl {
   font-size: 12px;
   color: var(--text-secondary);
-  min-width: 112px;
+  min-width: 118px;
 }
 .pos-toggles {
   display: flex;
   gap: 6px;
 }
 .pos-btn {
-  width: 40px;
-  height: 34px;
+  width: 38px;
+  height: 32px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg);
@@ -105,6 +162,19 @@ const luckLabel = computed(() => {
   font-weight: 700;
   color: var(--accent);
 }
+.reset-btn {
+  margin-left: auto;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+}
+.reset-btn:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
 .seg {
   display: inline-flex;
   background: var(--bg);
@@ -113,7 +183,7 @@ const luckLabel = computed(() => {
   padding: 2px;
 }
 .seg-btn {
-  padding: 5px 12px;
+  padding: 5px 10px;
   font-size: 12px;
   border-radius: 4px;
   color: var(--text-secondary);
@@ -123,8 +193,27 @@ const luckLabel = computed(() => {
   color: var(--accent);
   font-weight: 700;
 }
+.factor-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.f-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+}
+.f-btn.is-on {
+  border-color: color-mix(in srgb, var(--success) 55%, transparent);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--success);
+  font-weight: 600;
+}
 .luck-range {
-  width: 160px;
+  width: 150px;
   accent-color: var(--accent);
 }
 .luck-val {
@@ -137,7 +226,7 @@ const luckLabel = computed(() => {
   color: var(--text-muted);
 }
 .shake-btn {
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: 6px;
   font-size: 12px;
   font-weight: 700;

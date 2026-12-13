@@ -124,8 +124,7 @@ export function runFlatWeeklySim(
   const tier = first.tier
   const cost = round2(combos * opts.unitPrice)
   const prize = round2(opts.odds[tier] * opts.unitPrice)
-  const n = first.picks.find((p) => p.length > 0)?.length ?? 0
-  const theoryHitRate = Math.pow(n / 10, tier)
+  const theoryHitRate = combos / Math.pow(10, tier)
 
   const weeks: WeekSim[] = []
   const curve: FlatSimReport['curve'] = []

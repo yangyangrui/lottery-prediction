@@ -30,10 +30,11 @@ const showAll = ref(false)
 const toast = ref('')
 
 const tier = computed(() => nextPrediction.value?.tier ?? 2)
+const fullCombos = computed(() => nextPrediction.value?.fullCombos ?? 0)
 const combos = computed(() => nextPrediction.value?.combos ?? 0)
 const cost = computed(() => Number((combos.value * unitPrice.value).toFixed(2)))
 const prizePerHit = computed(() => Number((odds.value[tier.value] * unitPrice.value).toFixed(2)))
-const hitRate = computed(() => Math.pow(codesPerPos.value / 10, tier.value))
+const hitRate = computed(() => combos.value / Math.pow(10, tier.value))
 const expectedNet = computed(() => Number((hitRate.value * prizePerHit.value - cost.value).toFixed(2)))
 
 const lines = computed(() => nextPrediction.value?.lines ?? [])
@@ -138,7 +139,13 @@ function money(v: number, sign = false) {
         </div>
 
         <div class="summary">
-          <div><span>注数</span><b class="mono">{{ codesPerPos }}^{{ tier }} = {{ combos }} 注</b></div>
+          <div>
+            <span>实下注数</span>
+            <b class="mono">
+              {{ combos }} 注
+              <small v-if="fullCombos > combos" class="muted">（由{{ fullCombos }}缩水）</small>
+            </b>
+          </div>
           <div><span>本期成本</span><b class="mono">{{ money(cost) }}</b></div>
           <div><span>中 1 注奖金</span><b class="mono gold">{{ money(prizePerHit) }}</b></div>
           <div><span>理论命中率</span><b class="mono">{{ (hitRate * 100).toFixed(1) }}%</b></div>
