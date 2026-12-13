@@ -12,6 +12,7 @@ const {
   errorText,
   mask,
   evalWeeks,
+  maxAvailableWeeks,
   unitPrice,
   odds,
   bankroll,
@@ -43,6 +44,11 @@ const currentOdds = computed({
 const unitModel = computed({
   get: () => unitPrice.value,
   set: (v: number) => setUnitPrice(Number(v) || 2),
+})
+
+const weeksModel = computed({
+  get: () => evalWeeks.value,
+  set: (v: number) => setEvalWeeks(Number(v) || 1),
 })
 
 const bankrollModel = computed({
@@ -150,16 +156,29 @@ function pct(r: number, sign = false) {
               <span class="p-lbl">测试周数</span>
               <div class="pill-row">
                 <button
-                  v-for="w in [8, 12, 20]"
+                  v-for="w in [1, 4, 8, 12, 20, 30]"
                   :key="w"
                   type="button"
                   class="chip-btn"
                   :class="{ 'is-on': evalWeeks === w }"
+                  :disabled="w > maxAvailableWeeks"
                   @click="setEvalWeeks(w)"
                 >
-                  近{{ w }}周({{ w * 7 }}期)
+                  {{ w }}周
                 </button>
               </div>
+              <label class="num-field">
+                <span>自定义</span>
+                <input
+                  v-model.number="weeksModel"
+                  type="number"
+                  min="1"
+                  :max="maxAvailableWeeks"
+                  step="1"
+                  class="field-input weeks-in"
+                />
+                <span>周 ({{ evalWeeks * 7 }}期)</span>
+              </label>
             </div>
 
             <label class="num-field">
@@ -537,6 +556,9 @@ function pct(r: number, sign = false) {
   width: 84px;
   padding: 5px 8px;
   font-size: 13px;
+}
+.num-field input.weeks-in {
+  width: 62px;
 }
 .pressure-bar {
   border-radius: 10px;

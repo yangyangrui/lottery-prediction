@@ -15,9 +15,10 @@ import {
   type Tier,
 } from '@/utils/fourDigitEngine'
 
-const CACHE_KEY = 'plw_recent_history_v4'
+const CACHE_KEY = 'plw_recent_history_v5'
 const CACHE_TTL_MS = 5 * 60 * 1000
-const MAX_EVAL = 140
+/** 最多可回测 35 周（245 期） */
+const MAX_EVAL = 245
 
 const records = shallowRef<PlwRecord[]>([])
 const loading = shallowRef(false)
@@ -63,7 +64,7 @@ async function loadHistory(force = false) {
   loading.value = true
   errorText.value = ''
   try {
-    const list = await fetchRecentPlwHistory(240)
+    const list = await fetchRecentPlwHistory(300)
     if (list.length === 0) {
       errorText.value = '暂未获取到历史开奖数据'
     } else {
@@ -89,6 +90,11 @@ function nextPeriodString(period: string): string {
 
 const latestRecord = computed(() => records.value[0] ?? null)
 const chronological = computed(() => [...records.value].reverse())
+
+const maxAvailableWeeks = computed(() => {
+  const usable = Math.max(0, chronological.value.length - 30)
+  return Math.max(1, Math.min(35, Math.floor(usable / 7)))
+})
 
 /** 算法概率随历史和因子开关缓存 */
 const detailsByT = computed(() => {
@@ -185,6 +191,7 @@ export function useLotteryData() {
     seed: readonly(seed),
     factors: readonly(factors),
     evalWeeks: readonly(evalWeeks),
+    maxAvailableWeeks,
     unitPrice: readonly(unitPrice),
     odds: readonly(odds),
     bankroll: readonly(bankroll),
@@ -208,7 +215,8 @@ export function useLotteryData() {
       seed.value += 1
     },
     setEvalWeeks: (w: number) => {
-      if (w === 8 || w === 12 || w === 20) evalWeeks.value = w
+      const clamped = Math.max(1, Math.min(35, Math.trunc(w || 1)))
+      evalWeeks.value = clamped
     },
     setUnitPrice: (u: number) => {
       if (u > 0) unitPrice.value = u

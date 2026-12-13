@@ -5,7 +5,12 @@ import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { FIVE_POSITIONS } from '@/utils/fourDigitEngine'
 
-const { loading, errorText, evalWeeks, backtestRows, setEvalWeeks, refresh } = useLotteryData()
+const { loading, errorText, evalWeeks, maxAvailableWeeks, backtestRows, setEvalWeeks, refresh } = useLotteryData()
+
+const weeksModel = computed({
+  get: () => evalWeeks.value,
+  set: (v: number) => setEvalWeeks(Number(v) || 1),
+})
 
 const onlyHits = ref(false)
 const searchQuery = ref('')
@@ -45,17 +50,31 @@ const stats = computed(() => {
             <h2>往期逐期命中对照（模型+运气 vs 纯随机）</h2>
             <p class="sub-desc">每期只用当期之前的历史数据算出复式号码，与同码数的纯随机对照直接对比。</p>
           </div>
-          <div class="seg">
-            <button
-              v-for="w in [8, 12, 20]"
-              :key="w"
-              type="button"
-              class="seg-btn"
-              :class="{ 'is-on': evalWeeks === w }"
-              @click="setEvalWeeks(w)"
-            >
-              近{{ w * 7 }}期
-            </button>
+          <div class="weeks-ctrl">
+            <div class="seg">
+              <button
+                v-for="w in [1, 4, 8, 12, 20, 30]"
+                :key="w"
+                type="button"
+                class="seg-btn"
+                :class="{ 'is-on': evalWeeks === w }"
+                :disabled="w > maxAvailableWeeks"
+                @click="setEvalWeeks(w)"
+              >
+                {{ w }}周
+              </button>
+            </div>
+            <label class="w-custom mono small">
+              <input
+                v-model.number="weeksModel"
+                type="number"
+                min="1"
+                :max="maxAvailableWeeks"
+                step="1"
+                class="field-input w-in"
+              />
+              周({{ evalWeeks * 7 }}期)
+            </label>
           </div>
         </div>
         <div class="mt">
@@ -187,6 +206,23 @@ const stats = computed(() => {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
+}
+.weeks-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.w-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+.w-in {
+  width: 58px;
+  padding: 4px 6px;
+  font-size: 12px;
 }
 .seg {
   display: inline-flex;
