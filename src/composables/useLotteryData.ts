@@ -20,12 +20,12 @@ const SETTINGS_KEY = 'plw_sim_settings_v5'
 const CACHE_TTL_MS = 5 * 60 * 1000
 const MAX_EVAL = 245
 
-function cloneTiers(src: Record<Tier, TierBudget>): Record<Tier, TierBudget> {
+function cloneTiers(src: Record<Tier, Partial<TierBudget>>): Record<Tier, TierBudget> {
   return {
-    2: { ...src[2] },
-    3: { ...src[3] },
-    4: { ...src[4] },
-    5: { ...src[5] },
+    2: { ...DEFAULT_TIERS[2], ...src[2], mult: Math.max(1, Math.trunc(src[2]?.mult ?? DEFAULT_TIERS[2].mult)) },
+    3: { ...DEFAULT_TIERS[3], ...src[3], mult: Math.max(1, Math.trunc(src[3]?.mult ?? DEFAULT_TIERS[3].mult)) },
+    4: { ...DEFAULT_TIERS[4], ...src[4], mult: Math.max(1, Math.trunc(src[4]?.mult ?? DEFAULT_TIERS[4].mult)) },
+    5: { ...DEFAULT_TIERS[5], ...src[5], mult: Math.max(1, Math.trunc(src[5]?.mult ?? DEFAULT_TIERS[5].mult)) },
   }
 }
 
@@ -247,34 +247,41 @@ function setTierCount(tier: Tier, count: number) {
   tiers.value = next
 }
 
+function setTierMult(tier: Tier, mult: number) {
+  const safe = Math.max(1, Math.min(100, Math.trunc(mult || 1)))
+  const next = cloneTiers(tiers.value)
+  next[tier].mult = safe
+  tiers.value = next
+}
+
 function applyPreset(preset: 'balanced' | 'all4' | 'p2_only' | 'p34_only') {
   if (preset === 'balanced') {
     tiers.value = {
-      2: { enabled: true, count: 16 },
-      3: { enabled: true, count: 8 },
-      4: { enabled: true, count: 4 },
-      5: { enabled: false, count: 2 },
+      2: { enabled: true, count: 10, mult: 2 },
+      3: { enabled: true, count: 5, mult: 1 },
+      4: { enabled: true, count: 5, mult: 1 },
+      5: { enabled: false, count: 3, mult: 1 },
     }
   } else if (preset === 'all4') {
     tiers.value = {
-      2: { enabled: true, count: 12 },
-      3: { enabled: true, count: 8 },
-      4: { enabled: true, count: 6 },
-      5: { enabled: true, count: 4 },
+      2: { enabled: true, count: 12, mult: 1 },
+      3: { enabled: true, count: 8, mult: 1 },
+      4: { enabled: true, count: 6, mult: 1 },
+      5: { enabled: true, count: 4, mult: 1 },
     }
   } else if (preset === 'p2_only') {
     tiers.value = {
-      2: { enabled: true, count: 20 },
-      3: { enabled: false, count: 8 },
-      4: { enabled: false, count: 4 },
-      5: { enabled: false, count: 2 },
+      2: { enabled: true, count: 20, mult: 1 },
+      3: { enabled: false, count: 5, mult: 1 },
+      4: { enabled: false, count: 5, mult: 1 },
+      5: { enabled: false, count: 3, mult: 1 },
     }
   } else {
     tiers.value = {
-      2: { enabled: false, count: 16 },
-      3: { enabled: true, count: 15 },
-      4: { enabled: true, count: 15 },
-      5: { enabled: false, count: 2 },
+      2: { enabled: false, count: 10, mult: 1 },
+      3: { enabled: true, count: 15, mult: 1 },
+      4: { enabled: true, count: 15, mult: 1 },
+      5: { enabled: false, count: 3, mult: 1 },
     }
   }
 }
@@ -323,6 +330,7 @@ export function useLotteryData() {
     simReport,
     toggleTier,
     setTierCount,
+    setTierMult,
     applyPreset,
     toggleFactor,
     persistNow,

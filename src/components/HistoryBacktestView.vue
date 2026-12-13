@@ -6,8 +6,9 @@ import { useLotteryData } from '@/composables/useLotteryData'
 
 const { loading, errorText, evalWeeks, maxAvailableWeeks, useFiveDigitCode, backtestRows, setEvalWeeks, refresh } = useLotteryData()
 
-function fmtCode(line: { code4: string; code5: string }) {
-  return useFiveDigitCode.value ? line.code5 : line.code4
+function fmtCode(line: { code4: string; code5: string; mult?: number }) {
+  const base = useFiveDigitCode.value ? line.code5 : line.code4
+  return `${base} x${line.mult || 1}`
 }
 
 const onlyHits = ref(false)

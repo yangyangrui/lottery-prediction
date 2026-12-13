@@ -51,8 +51,9 @@ const bankrollModel = computed({
   set: (v: number) => setBankroll(Number(v) || 2000),
 })
 
-function fmtCode(line: { code4: string; code5: string }) {
-  return useFiveDigitCode.value ? line.code5 : line.code4
+function fmtCode(line: { code4: string; code5: string; mult?: number }) {
+  const base = useFiveDigitCode.value ? line.code5 : line.code4
+  return `${base} x${line.mult || 1}`
 }
 
 function fmtCodeStr(code5: string) {
@@ -469,7 +470,7 @@ function pct(r: number, sign = false) {
                 </div>
               </div>
               <div class="t-body mono">
-                号码：{{ t.lines.map((l) => (l.pattern[4] !== null ? l.code5 : l.code4)).join(' ') }}
+                号码：{{ t.lines.map((l) => `${l.pattern[4] !== null ? l.code5 : l.code4} x${l.mult || 1}`).join('  ') }}
                 <div v-if="t.actual5Str" class="muted">
                   开奖：<b>{{ t.actual5Str }}</b>
                   <span v-if="t.matchedCodes5.length > 0" class="green">

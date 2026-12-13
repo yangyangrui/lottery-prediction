@@ -46,7 +46,9 @@ function addTicket(input: AddTicketInput) {
     totalCombos: input.lines.length,
     unitPrice: input.unitPrice,
     odds: { ...input.odds },
-    cost: Number((input.lines.length * input.unitPrice).toFixed(2)),
+    cost: Number(
+      input.lines.reduce((sum, l) => sum + (l.mult || 1) * input.unitPrice, 0).toFixed(2),
+    ),
   }
   tickets.value = [ticket, ...tickets.value].slice(0, 300)
   save(tickets.value)

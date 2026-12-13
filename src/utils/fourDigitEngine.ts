@@ -33,6 +33,8 @@ export const DEFAULT_FACTORS: FactorSwitches = {
 export interface TierBudget {
   enabled: boolean
   count: number
+  /** 该档位倍数（默认 1 倍，例如双倍 = 2，展示为 x2） */
+  mult: number
 }
 
 export interface MixedSettings {
@@ -47,10 +49,10 @@ export interface MixedSettings {
 }
 
 export const DEFAULT_TIERS: Record<Tier, TierBudget> = {
-  2: { enabled: true, count: 10 },
-  3: { enabled: true, count: 5 },
-  4: { enabled: true, count: 5 },
-  5: { enabled: false, count: 3 },
+  2: { enabled: true, count: 10, mult: 1 },
+  3: { enabled: true, count: 5, mult: 1 },
+  4: { enabled: true, count: 5, mult: 1 },
+  5: { enabled: false, count: 3, mult: 1 },
 }
 
 export interface DigitInfo {
@@ -76,6 +78,8 @@ export interface PositionedBetLine {
   posLabel: string
   pattern: readonly [number | null, number | null, number | null, number | null, number | null]
   score: number
+  /** 该注倍数（1 = x1，2 = x2） */
+  mult: number
 }
 
 export interface MixedPrediction {
@@ -312,6 +316,7 @@ function scoreCombo(
 function sampleTierLines(
   tier: Tier,
   count: number,
+  mult: number,
   posScope: number,
   corePicks: number[][],
   details: PositionDetail[],
@@ -390,6 +395,7 @@ function sampleTierLines(
   const kept = candidates.slice(0, Math.min(count, candidates.length)).sort((a, b) => b.baseScore - a.baseScore)
   const maxS = kept[0]?.baseScore ?? 0
 
+  const safeMult = Math.max(1, Math.trunc(mult || 1))
   return kept.map((item) => ({
     tier,
     code4: item.code5.slice(0, 4),
@@ -397,6 +403,7 @@ function sampleTierLines(
     posLabel: item.posLabel,
     pattern: item.pat,
     score: Math.max(50, Math.round(Math.exp((item.baseScore - maxS) * 0.35) * 100)),
+    mult: safeMult,
   }))
 }
 
@@ -421,7 +428,7 @@ export function buildMixedPrediction(
   for (const t of ALL_TIERS) {
     const cfg = settings.tiers[t]
     if (cfg.enabled && cfg.count > 0) {
-      byTier[t] = sampleTierLines(t, cfg.count, posScope, corePicks, details, settings, targetPeriod)
+      byTier[t] = sampleTierLines(t, cfg.count, cfg.mult, posScope, corePicks, details, settings, targetPeriod)
     }
   }
 
@@ -429,7 +436,10 @@ export function buildMixedPrediction(
 
   const parts: string[] = []
   for (const t of ALL_TIERS) {
-    if (byTier[t].length > 0) parts.push(`${TIER_NAMES[t]}${byTier[t].length}注`)
+    if (byTier[t].length > 0) {
+      const m = Math.max(1, Math.trunc(settings.tiers[t].mult || 1))
+      parts.push(`${TIER_NAMES[t]}${byTier[t].length}注(x${m})`)
+    }
   }
   const summaryLabel = parts.length > 0 ? parts.join(' + ') : '未启用任何档位'
 
@@ -477,6 +487,7 @@ export function buildRandomMixedLines(
       const code5 = pat.map((v) => (v === null ? 'X' : String(v))).join('')
       if (seen.has(code5)) continue
       seen.add(code5)
+      const m = Math.max(1, Math.trunc(settings.tiers[tier].mult || 1))
       all.push({
         tier,
         code4: code5.slice(0, 4),
@@ -484,6 +495,7 @@ export function buildRandomMixedLines(
         posLabel: tier === 5 ? '五字定' : `${tpl.map((p) => FIVE_POSITIONS[p]).join('')}定`,
         pattern: pat,
         score: 100,
+        mult: m,
       })
     }
   }

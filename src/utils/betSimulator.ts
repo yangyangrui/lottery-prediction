@@ -142,12 +142,15 @@ export function runFlatWeeklySim(
 
   const first = aligned[0].model
   const combosPerPeriod = first.totalCombos
-  const costPerPeriod = round2(combosPerPeriod * opts.unitPrice)
+  const costPerPeriod = round2(
+    first.lines.reduce((s, l) => s + (l.mult || 1) * opts.unitPrice, 0),
+  )
 
   let theoryReturn = 0
   for (const t of ALL_TIERS) {
-    const cnt = first.byTier[t].length
-    theoryReturn += (cnt / Math.pow(10, t)) * opts.odds[t] * opts.unitPrice
+    const tierLines = first.byTier[t]
+    const multSum = tierLines.reduce((s, l) => s + (l.mult || 1), 0)
+    theoryReturn += (multSum / Math.pow(10, t)) * opts.odds[t] * opts.unitPrice
   }
   const theoryExpectedPerPeriod = round2(theoryReturn - costPerPeriod)
 
@@ -173,15 +176,15 @@ export function runFlatWeeklySim(
     let rWkCum = 0
 
     slice.forEach((row, d) => {
-      const c = round2(row.model.totalCombos * opts.unitPrice)
+      const c = round2(row.model.lines.reduce((s, l) => s + (l.mult || 1) * opts.unitPrice, 0))
       let mp = 0
       for (const l of row.modelMatched) {
-        mp += opts.odds[l.tier] * opts.unitPrice
+        mp += opts.odds[l.tier] * opts.unitPrice * (l.mult || 1)
         mHitsByTier[l.tier] += 1
       }
       let rp = 0
       for (const l of row.randomMatched) {
-        rp += opts.odds[l.tier] * opts.unitPrice
+        rp += opts.odds[l.tier] * opts.unitPrice * (l.mult || 1)
         rHitsByTier[l.tier] += 1
       }
       mp = round2(mp)
@@ -278,7 +281,7 @@ export function settleUserTicket(ticket: UserSimTicket, map: Map<string, PlwReco
 
   const matched = (ticket.lines ?? []).filter((l) => isLineHit(l, rec.digits))
   let prize = 0
-  for (const l of matched) prize += (ticket.odds[l.tier] ?? 0) * ticket.unitPrice
+  for (const l of matched) prize += (ticket.odds[l.tier] ?? 0) * ticket.unitPrice * (l.mult || 1)
   prize = round2(prize)
 
   return {

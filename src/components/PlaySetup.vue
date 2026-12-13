@@ -13,6 +13,7 @@ const {
   odds,
   toggleTier,
   setTierCount,
+  setTierMult,
   applyPreset,
   toggleFactor,
   setCodesPerPos,
@@ -67,6 +68,11 @@ function onCountInput(tier: Tier, event: Event) {
   const val = Number((event.target as HTMLInputElement).value)
   setTierCount(tier, Number.isFinite(val) ? val : 0)
 }
+
+function onMultInput(tier: Tier, event: Event) {
+  const val = Number((event.target as HTMLInputElement).value)
+  setTierMult(tier, Number.isFinite(val) ? val : 1)
+}
 </script>
 
 <template>
@@ -98,6 +104,19 @@ function onCountInput(tier: Tier, event: Event) {
               @input="onCountInput(t, $event)"
             />
             <span>注</span>
+          </label>
+          <label class="cnt-wrap" title="该档位单注倍数（如双倍填2）">
+            <span class="x-prefix">x</span>
+            <input
+              type="number"
+              min="1"
+              max="100"
+              step="1"
+              class="field-input mult-in"
+              :value="tiers[t].mult"
+              :disabled="!tiers[t].enabled"
+              @input="onMultInput(t, $event)"
+            />
           </label>
         </div>
       </div>
@@ -242,10 +261,22 @@ function onCountInput(tier: Tier, event: Event) {
   color: var(--text-muted);
 }
 .cnt-in {
-  width: 48px;
-  padding: 3px 5px;
+  width: 44px;
+  padding: 3px 4px;
   font-size: 12px;
   text-align: center;
+}
+.mult-in {
+  width: 38px;
+  padding: 3px 4px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--accent);
+}
+.x-prefix {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-weight: 700;
 }
 .total-badge {
   font-size: 12px;

@@ -28,18 +28,25 @@ const copySep = ref<'space' | 'newline'>('space')
 const toast = ref('')
 
 const totalCombos = computed(() => nextPrediction.value?.totalCombos ?? 0)
-const cost = computed(() => Number((totalCombos.value * unitPrice.value).toFixed(2)))
+const cost = computed(() => {
+  if (!nextPrediction.value) return 0
+  return Number(
+    nextPrediction.value.lines.reduce((s, l) => s + (l.mult || 1) * unitPrice.value, 0).toFixed(2),
+  )
+})
 const theoryExpected = computed(() => {
   if (!nextPrediction.value) return 0
   let ret = 0
   for (const t of ALL_TIERS) {
-    ret += (nextPrediction.value.byTier[t].length / Math.pow(10, t)) * odds.value[t] * unitPrice.value
+    const multSum = nextPrediction.value.byTier[t].reduce((s, l) => s + (l.mult || 1), 0)
+    ret += (multSum / Math.pow(10, t)) * odds.value[t] * unitPrice.value
   }
   return Number((ret - cost.value).toFixed(2))
 })
 
-function fmtCode(line: { code4: string; code5: string }) {
-  return useFiveDigitCode.value ? line.code5 : line.code4
+function fmtCode(line: { code4: string; code5: string; mult?: number }) {
+  const base = useFiveDigitCode.value ? line.code5 : line.code4
+  return `${base} x${line.mult || 1}`
 }
 
 const copyText = computed(() => {
@@ -203,7 +210,7 @@ function money(v: number, sign = false) {
             <template v-if="nextPrediction.byTier[t].length > 0">
               <div class="tier-head">
                 <span class="tier-pill" :class="`is-t${t}`">
-                  {{ TIER_NAMES[t] }} · {{ nextPrediction.byTier[t].length }} 注（单注中 ¥{{ (odds[t] * unitPrice).toLocaleString() }}）
+                  {{ TIER_NAMES[t] }} · {{ nextPrediction.byTier[t].length }} 注 × {{ tiers[t].mult }}倍（单注中 ¥{{ (odds[t] * unitPrice * tiers[t].mult).toLocaleString() }}）
                 </span>
                 <button type="button" class="mini-copy" @click="copyCodes(t)">仅复制{{ TIER_NAMES[t] }}</button>
               </div>
