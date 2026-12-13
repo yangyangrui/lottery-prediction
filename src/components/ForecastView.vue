@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
-import { FIVE_POSITIONS } from '@/utils/fourDigitEngine'
+import { ALL_TIERS, FIVE_POSITIONS, TIER_NAMES, type Tier } from '@/utils/fourDigitEngine'
 
 const emit = defineEmits<{ (e: 'go-sim'): void }>()
 
@@ -13,8 +13,7 @@ const {
   latestRecord,
   loading,
   errorText,
-  mask,
-  codesPerPos,
+  tiers,
   unitPrice,
   odds,
   nextDetails,
@@ -24,39 +23,30 @@ const {
 } = useLotteryData()
 const { addTicket } = useSimLedger(() => records.value)
 
-const codeLen = ref<5 | 4>(5)
 const copySep = ref<'space' | 'newline'>('space')
-const showAll = ref(false)
 const toast = ref('')
 
-const tier = computed(() => nextPrediction.value?.tier ?? 2)
-const fullCombos = computed(() => nextPrediction.value?.fullCombos ?? 0)
-const combos = computed(() => nextPrediction.value?.combos ?? 0)
-const cost = computed(() => Number((combos.value * unitPrice.value).toFixed(2)))
-const prizePerHit = computed(() => Number((odds.value[tier.value] * unitPrice.value).toFixed(2)))
-const hitRate = computed(() => combos.value / Math.pow(10, tier.value))
-const expectedNet = computed(() => Number((hitRate.value * prizePerHit.value - cost.value).toFixed(2)))
+const totalCombos = computed(() => nextPrediction.value?.totalCombos ?? 0)
+const cost = computed(() => Number((totalCombos.value * unitPrice.value).toFixed(2)))
+const theoryExpected = computed(() => {
+  if (!nextPrediction.value) return 0
+  let ret = 0
+  for (const t of ALL_TIERS) {
+    ret += (nextPrediction.value.byTier[t].length / Math.pow(10, t)) * odds.value[t] * unitPrice.value
+  }
+  return Number((ret - cost.value).toFixed(2))
+})
 
-const lines = computed(() => nextPrediction.value?.lines ?? [])
-const visibleLines = computed(() => (showAll.value ? lines.value : lines.value.slice(0, 60)))
+const copyText = computed(() => {
+  if (!nextPrediction.value) return ''
+  const sep = copySep.value === 'space' ? ' ' : '\n'
+  return nextPrediction.value.lines.map((l) => l.code5).join(sep)
+})
 
-const codeText = computed(() =>
-  lines.value
-    .map((l) => (codeLen.value === 5 || mask.value[4] ? l.code5 : l.code4))
-    .join(copySep.value === 'space' ? ' ' : '\n'),
-)
+function isCore(pos: number, d: number) {
+  return nextPrediction.value?.corePicks[pos].includes(d) ?? false
+}
 
-function isPicked(pos: number, d: number) {
-  return nextPrediction.value?.picks[pos].includes(d) ?? false
-}
-function isLucky(pos: number, d: number) {
-  const p = nextPrediction.value
-  return !!p && p.picks[pos].includes(d) && !p.algoPicks[pos].includes(d)
-}
-function isDropped(pos: number, d: number) {
-  const p = nextPrediction.value
-  return !!p && !p.picks[pos].includes(d) && p.algoPicks[pos].includes(d)
-}
 function maxProb(pos: number) {
   return Math.max(...(nextDetails.value?.[pos].probs ?? [0.1]))
 }
@@ -68,28 +58,29 @@ function flash(msg: string) {
   }, 3500)
 }
 
-async function copyCodes() {
+async function copyCodes(onlyTier?: Tier) {
+  if (!nextPrediction.value) return
+  const sep = copySep.value === 'space' ? ' ' : '\n'
+  const list = onlyTier ? nextPrediction.value.byTier[onlyTier] : nextPrediction.value.lines
   try {
-    await navigator.clipboard.writeText(codeText.value)
-    flash(`已复制 ${lines.value.length} 注`)
+    await navigator.clipboard.writeText(list.map((l) => l.code5).join(sep))
+    flash(`已复制 ${onlyTier ? TIER_NAMES[onlyTier] : '全部'} ${list.length} 注`)
   } catch {
-    flash('浏览器不支持自动复制，请在下方文本框手动复制')
+    flash('浏览器不支持自动复制，请手动复制下方文本框')
   }
 }
 
 function record() {
   const p = nextPrediction.value
-  if (!p) return
+  if (!p || p.lines.length === 0) return
   addTicket({
     targetPeriod: p.targetPeriod,
-    playLabel: `${p.playLabel} ${codesPerPos.value}码复式`,
-    mask: p.mask,
-    picks: p.picks,
-    combos: p.combos,
+    summaryLabel: p.summaryLabel,
+    lines: p.lines,
     unitPrice: unitPrice.value,
-    prizePerHit: prizePerHit.value,
+    odds: odds.value,
   })
-  flash(`已记入第 ${p.targetPeriod} 期模拟单（${p.combos} 注，¥${cost.value}）`)
+  flash(`已记入第 ${p.targetPeriod} 期模拟单（${p.totalCombos} 注，¥${cost.value}）`)
 }
 
 function money(v: number, sign = false) {
@@ -107,9 +98,7 @@ function money(v: number, sign = false) {
           <div class="muted small">上期开奖（第 {{ latestRecord?.period ?? '—' }} 期）</div>
           <div v-if="latestRecord" class="open-balls">
             <span v-for="(d, i) in latestRecord.digits.slice(0, 4)" :key="i" class="open-ball">{{ d }}</span>
-            <span class="open-ball" :class="{ 'is-fifth': !mask[4] }" :title="mask[4] ? '个位已启用' : '未选个位'">
-              {{ latestRecord.digits[4] }}
-            </span>
+            <span class="open-ball" :class="{ 'is-fifth': !tiers[5].enabled }">{{ latestRecord.digits[4] }}</span>
             <span class="next-tag">下期 <b class="mono accent">{{ nextPrediction?.targetPeriod ?? '—' }}</b></span>
           </div>
         </div>
@@ -124,7 +113,7 @@ function money(v: number, sign = false) {
       </div>
 
       <section class="card">
-        <h3 class="h3">玩法设置</h3>
+        <h3 class="h3">混合打法设置（每期动态切换定位 + 组合池内抽样）</h3>
         <PlaySetup />
         <div class="row-inline">
           <span class="muted small">单注金额</span>
@@ -142,41 +131,31 @@ function money(v: number, sign = false) {
           </div>
         </div>
 
-        <div class="summary">
-          <div>
-            <span>实下注数</span>
-            <b class="mono">
-              {{ combos }} 注
-              <small v-if="fullCombos > combos" class="muted">（由{{ fullCombos }}缩水）</small>
-            </b>
-          </div>
-          <div><span>本期成本</span><b class="mono">{{ money(cost) }}</b></div>
-          <div><span>中 1 注奖金</span><b class="mono gold">{{ money(prizePerHit) }}</b></div>
-          <div><span>理论命中率</span><b class="mono">{{ (hitRate * 100).toFixed(hitRate < 0.001 ? 3 : 2) }}%</b></div>
+        <div v-if="nextPrediction" class="summary">
+          <div><span>本期混合注数</span><b class="mono">{{ totalCombos }} 注</b></div>
+          <div><span>本期投入</span><b class="mono">{{ money(cost) }}</b></div>
+          <div><span>本期动态主攻位</span><b class="gold small-b">{{ nextPrediction.focusSummary }}</b></div>
           <div>
             <span>每期理论期望</span>
-            <b class="mono" :class="expectedNet >= 0 ? 'green' : 'red'">{{ money(expectedNet, true) }}</b>
+            <b class="mono" :class="theoryExpected >= 0 ? 'green' : 'red'">{{ money(theoryExpected, true) }}</b>
           </div>
         </div>
-        <p class="note">
-          理论期望按“随机命中”计算。赔率 1:{{ odds[tier] }} 低于公平赔率 1:{{ Math.pow(10, tier) }}，所以期望永远是负的，这部分就是庄家抽水。算法能不能比随机更好，去「7天盈亏」看对照。
-        </p>
       </section>
 
-      <div v-if="loading && !nextPrediction" class="loading-box">正在计算各位概率…</div>
+      <div v-if="loading && !nextPrediction" class="loading-box">正在计算各位核心池并生成混合方案…</div>
 
       <template v-if="nextPrediction && nextDetails">
+        <!-- 5 个位置核心号分布 -->
         <section class="pos-grid">
           <div
             v-for="(det, pos) in nextDetails"
             :key="det.label"
             class="card pos-card"
-            :class="{ 'is-off': !mask[pos] }"
+            :class="{ 'is-off': pos === 4 && !tiers[5].enabled }"
           >
             <div class="pos-head">
               <b>{{ FIVE_POSITIONS[pos] }}位</b>
-              <span v-if="mask[pos]" class="gold small mono">选 {{ nextPrediction.picks[pos].join(' ') }}</span>
-              <span v-else class="muted small">X 不定位</span>
+              <span class="gold small mono">核心 {{ nextPrediction.corePicks[pos].join(' ') }}</span>
             </div>
             <div class="bars">
               <div v-for="d in 10" :key="d - 1" class="bar-col">
@@ -184,43 +163,28 @@ function money(v: number, sign = false) {
                 <div class="track">
                   <div
                     class="fill"
-                    :class="{ 'is-pick': mask[pos] && isPicked(pos, d - 1) }"
+                    :class="{ 'is-pick': isCore(pos, d - 1) }"
                     :style="{ height: `${(det.probs[d - 1] / maxProb(pos)) * 100}%` }"
                   />
                 </div>
-                <span
-                  class="digit mono"
-                  :class="{
-                    'is-pick': mask[pos] && isPicked(pos, d - 1),
-                    'is-dropped': mask[pos] && isDropped(pos, d - 1),
-                  }"
-                >
-                  {{ d - 1 }}
-                  <i v-if="mask[pos] && isLucky(pos, d - 1)" class="lucky">运</i>
-                </span>
+                <span class="digit mono" :class="{ 'is-pick': isCore(pos, d - 1) }">{{ d - 1 }}</span>
               </div>
             </div>
           </div>
         </section>
-        <p class="note legend">
-          柱高 = 算法概率（%）；金色 = 算法整理出的稳定核心号。系统先用这些核心号做好全部组合与形态过滤，开启「缩水上限」后再按运气成分从优质组合池里抽样。
-        </p>
 
+        <!-- 按 2/3/4/5 字定分档展示当期混合号码 -->
         <section class="card">
           <div class="combo-head">
-            <h3 class="h3">
-              第 {{ nextPrediction.targetPeriod }} 期 · {{ nextPrediction.playLabel }} {{ codesPerPos }}码复式 · 共 {{ combos }} 注
-            </h3>
+            <div>
+              <h3 class="h3">第 {{ nextPrediction.targetPeriod }} 期混合打码单 · {{ nextPrediction.summaryLabel }}</h3>
+            </div>
             <div class="actions">
-              <div v-if="!mask[4]" class="seg">
-                <button type="button" class="seg-btn" :class="{ 'is-on': codeLen === 5 }" @click="codeLen = 5">38XXX</button>
-                <button type="button" class="seg-btn" :class="{ 'is-on': codeLen === 4 }" @click="codeLen = 4">38XX</button>
-              </div>
               <div class="seg">
                 <button type="button" class="seg-btn" :class="{ 'is-on': copySep === 'space' }" @click="copySep = 'space'">空格</button>
                 <button type="button" class="seg-btn" :class="{ 'is-on': copySep === 'newline' }" @click="copySep = 'newline'">换行</button>
               </div>
-              <button type="button" class="chip-btn" @click="copyCodes">复制全部</button>
+              <button type="button" class="chip-btn" @click="copyCodes()">复制全部</button>
               <button type="button" class="primary-btn" @click="record">记入模拟单</button>
             </div>
           </div>
@@ -230,15 +194,24 @@ function money(v: number, sign = false) {
             <button type="button" class="link-btn" @click="emit('go-sim')">去看 7 天盈亏 →</button>
           </div>
 
-          <div class="code-grid">
-            <span v-for="l in visibleLines" :key="l.code5" class="code-chip mono">
-              {{ codeLen === 5 || mask[4] ? l.code5 : l.code4 }}
-            </span>
+          <div v-for="t in ALL_TIERS" :key="t" class="tier-block">
+            <template v-if="nextPrediction.byTier[t].length > 0">
+              <div class="tier-head">
+                <span class="tier-pill" :class="`is-t${t}`">
+                  {{ TIER_NAMES[t] }} · {{ nextPrediction.byTier[t].length }} 注（单注中 ¥{{ (odds[t] * unitPrice).toLocaleString() }}）
+                </span>
+                <button type="button" class="mini-copy" @click="copyCodes(t)">仅复制{{ TIER_NAMES[t] }}</button>
+              </div>
+              <div class="code-grid">
+                <div v-for="l in nextPrediction.byTier[t]" :key="l.code5" class="code-chip mono" :class="`is-t${t}`">
+                  <strong>{{ l.code5 }}</strong>
+                  <small>{{ l.posLabel }}</small>
+                </div>
+              </div>
+            </template>
           </div>
-          <button v-if="lines.length > 60" type="button" class="link-btn more" @click="showAll = !showAll">
-            {{ showAll ? '收起' : `展开全部 ${lines.length} 注` }}
-          </button>
-          <textarea readonly class="fast-textarea mono" rows="3" :value="codeText" />
+
+          <textarea readonly class="fast-textarea mono" rows="3" :value="copyText" />
         </section>
       </template>
     </div>
@@ -337,7 +310,7 @@ function money(v: number, sign = false) {
 .summary {
   margin-top: 14px;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 .summary > div {
@@ -356,14 +329,8 @@ function money(v: number, sign = false) {
 .summary b {
   font-size: 15px;
 }
-.note {
-  margin: 10px 0 0;
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.6;
-}
-.legend {
-  margin-top: -6px;
+.small-b {
+  font-size: 12px !important;
 }
 .pos-grid {
   display: grid;
@@ -386,7 +353,7 @@ function money(v: number, sign = false) {
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 3px;
-  height: 130px;
+  height: 118px;
   align-items: end;
 }
 .bar-col {
@@ -418,28 +385,12 @@ function money(v: number, sign = false) {
   background: var(--accent);
 }
 .digit {
-  position: relative;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-secondary);
 }
 .digit.is-pick {
   color: var(--accent);
-}
-.digit.is-dropped {
-  text-decoration: line-through;
-  color: var(--text-muted);
-}
-.lucky {
-  position: absolute;
-  top: -12px;
-  left: 6px;
-  font-style: normal;
-  font-size: 8px;
-  padding: 0 2px;
-  border-radius: 3px;
-  background: var(--info);
-  color: #fff;
 }
 .combo-head {
   display: flex;
@@ -475,7 +426,6 @@ function money(v: number, sign = false) {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
 }
 .link-btn {
   color: var(--accent);
@@ -483,27 +433,79 @@ function money(v: number, sign = false) {
   text-decoration: underline;
   font-size: 12px;
 }
-.more {
-  margin-top: 8px;
+.tier-block {
+  margin-top: 12px;
+}
+.tier-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.tier-pill {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 4px;
+}
+.tier-pill.is-t2 {
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success);
+}
+.tier-pill.is-t3 {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.tier-pill.is-t4 {
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+  color: var(--info);
+}
+.tier-pill.is-t5 {
+  background: rgba(188, 140, 255, 0.16);
+  color: #bc8cff;
+}
+.mini-copy {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-decoration: underline;
 }
 .code-grid {
-  margin-top: 12px;
   display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 6px;
 }
 .code-chip {
-  text-align: center;
-  padding: 6px 2px;
-  border-radius: 5px;
   background: var(--bg);
   border: 1px solid var(--border-subtle);
-  font-size: 13px;
-  color: var(--accent);
+  border-radius: 6px;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.code-chip strong {
+  font-size: 14px;
   letter-spacing: 0.08em;
 }
+.code-chip small {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.code-chip.is-t2 strong {
+  color: var(--success);
+}
+.code-chip.is-t3 strong {
+  color: var(--accent);
+}
+.code-chip.is-t4 strong {
+  color: var(--info);
+}
+.code-chip.is-t5 strong {
+  color: #bc8cff;
+}
 .fast-textarea {
-  margin-top: 10px;
+  margin-top: 12px;
   width: 100%;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -554,7 +556,7 @@ function money(v: number, sign = false) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .code-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 </style>

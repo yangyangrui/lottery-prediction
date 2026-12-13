@@ -4,37 +4,42 @@ import { fetchRecentPlwHistory, type PlwRecord } from '@/api/history'
 import { runFlatWeeklySim, type OddsTable } from '@/utils/betSimulator'
 import {
   buildBacktestRow,
-  buildDuplex,
+  buildMixedPrediction,
   computePositionDetails,
   DEFAULT_FACTORS,
-  tierOf,
-  type DuplexSettings,
+  DEFAULT_TIERS,
   type FactorSwitches,
+  type MixedSettings,
   type PositionDetail,
-  type PosMask,
   type Tier,
+  type TierBudget,
 } from '@/utils/fourDigitEngine'
 
 const CACHE_KEY = 'plw_recent_history_v5'
 const CACHE_TTL_MS = 5 * 60 * 1000
-/** 最多可回测 35 周（245 期） */
 const MAX_EVAL = 245
+
+function cloneTiers(src: Record<Tier, TierBudget>): Record<Tier, TierBudget> {
+  return {
+    2: { ...src[2] },
+    3: { ...src[3] },
+    4: { ...src[4] },
+    5: { ...src[5] },
+  }
+}
 
 const records = shallowRef<PlwRecord[]>([])
 const loading = shallowRef(false)
 const errorText = shallowRef('')
 const initialized = shallowRef(false)
 
-const mask = shallowRef<PosMask>([true, true, false, false, false])
+const tiers = shallowRef<Record<Tier, TierBudget>>(cloneTiers(DEFAULT_TIERS))
 const codesPerPos = shallowRef(4)
-/** 默认缩水上限 30 注（0 = 全展开不缩水） */
-const maxCombos = shallowRef(30)
-const luck = shallowRef(0.3)
+const luck = shallowRef(0.45)
 const seed = shallowRef(1)
 const factors = shallowRef<FactorSwitches>({ ...DEFAULT_FACTORS })
-const evalWeeks = shallowRef(12)
+const evalWeeks = shallowRef(8)
 const unitPrice = shallowRef(2)
-/** 赔率表：2元一注时，五字定 50000×2 = 10万元 */
 const odds = shallowRef<OddsTable>({ 2: 95, 3: 950, 4: 9500, 5: 50000 })
 const bankroll = shallowRef(2000)
 
@@ -96,7 +101,6 @@ const maxAvailableWeeks = computed(() => {
   return Math.max(1, Math.min(35, Math.floor(usable / 7)))
 })
 
-/** 算法概率随历史和因子开关缓存 */
 const detailsByT = computed(() => {
   const chrono = chronological.value
   const len = chrono.length
@@ -110,10 +114,9 @@ const detailsByT = computed(() => {
   return map
 })
 
-const settings = computed<DuplexSettings>(() => ({
-  mask: mask.value,
+const settings = computed<MixedSettings>(() => ({
+  tiers: tiers.value,
   codesPerPos: codesPerPos.value,
-  maxCombos: maxCombos.value,
   luck: luck.value,
   seed: seed.value,
   factors: factors.value,
@@ -126,7 +129,7 @@ const nextPrediction = computed(() => {
   const last = latestRecord.value
   if (!det || !last) return null
   const target = last.nextPeriod || nextPeriodString(last.period)
-  return buildDuplex(det, settings.value, target)
+  return buildMixedPrediction(det, settings.value, target)
 })
 
 const backtestRows = computed(() => {
@@ -150,27 +153,66 @@ const simReport = computed(() =>
   }),
 )
 
-function toggleMaskPos(i: number) {
-  const next = [...mask.value] as [boolean, boolean, boolean, boolean, boolean]
-  next[i] = !next[i]
-  const k = tierOf(next)
-  if (k < 2 || k > 5) return
-  mask.value = next
+function toggleTier(tier: Tier) {
+  const next = cloneTiers(tiers.value)
+  next[tier].enabled = !next[tier].enabled
+  // 至少保留一个档位开启
+  const anyOn = ([2, 3, 4, 5] as Tier[]).some((t) => next[t].enabled && next[t].count > 0)
+  if (!anyOn) next[tier].enabled = true
+  tiers.value = next
+}
+
+function setTierCount(tier: Tier, count: number) {
+  const safe = Math.max(0, Math.min(100, Math.trunc(count || 0)))
+  const next = cloneTiers(tiers.value)
+  next[tier].count = safe
+  if (safe > 0) next[tier].enabled = true
+  tiers.value = next
+}
+
+function applyPreset(preset: 'balanced' | 'all4' | 'p2_only' | 'p34_only') {
+  if (preset === 'balanced') {
+    tiers.value = {
+      2: { enabled: true, count: 16 },
+      3: { enabled: true, count: 8 },
+      4: { enabled: true, count: 4 },
+      5: { enabled: false, count: 2 },
+    }
+  } else if (preset === 'all4') {
+    tiers.value = {
+      2: { enabled: true, count: 12 },
+      3: { enabled: true, count: 8 },
+      4: { enabled: true, count: 6 },
+      5: { enabled: true, count: 4 },
+    }
+  } else if (preset === 'p2_only') {
+    tiers.value = {
+      2: { enabled: true, count: 20 },
+      3: { enabled: false, count: 8 },
+      4: { enabled: false, count: 4 },
+      5: { enabled: false, count: 2 },
+    }
+  } else {
+    tiers.value = {
+      2: { enabled: false, count: 16 },
+      3: { enabled: true, count: 15 },
+      4: { enabled: true, count: 15 },
+      5: { enabled: false, count: 2 },
+    }
+  }
 }
 
 function toggleFactor(key: keyof FactorSwitches) {
   factors.value = { ...factors.value, [key]: !factors.value[key] }
 }
 
-/** 一键重置全部模拟参数到默认状态 */
 function resetDefaults() {
-  mask.value = [true, true, false, false, false]
+  tiers.value = cloneTiers(DEFAULT_TIERS)
   codesPerPos.value = 4
-  maxCombos.value = 30
-  luck.value = 0.3
+  luck.value = 0.45
   seed.value = 1
   factors.value = { ...DEFAULT_FACTORS }
-  evalWeeks.value = 12
+  evalWeeks.value = 8
   unitPrice.value = 2
   odds.value = { 2: 95, 3: 950, 4: 9500, 5: 50000 }
   bankroll.value = 2000
@@ -184,9 +226,8 @@ export function useLotteryData() {
     latestRecord,
     loading: readonly(loading),
     errorText: readonly(errorText),
-    mask: readonly(mask),
+    tiers: readonly(tiers),
     codesPerPos: readonly(codesPerPos),
-    maxCombos: readonly(maxCombos),
     luck: readonly(luck),
     seed: readonly(seed),
     factors: readonly(factors),
@@ -199,14 +240,13 @@ export function useLotteryData() {
     nextPrediction,
     backtestRows,
     simReport,
-    toggleMaskPos,
+    toggleTier,
+    setTierCount,
+    applyPreset,
     toggleFactor,
     resetDefaults,
     setCodesPerPos: (n: number) => {
       if (n >= 3 && n <= 5) codesPerPos.value = n
-    },
-    setMaxCombos: (n: number) => {
-      maxCombos.value = Math.max(0, Math.trunc(n))
     },
     setLuck: (v: number) => {
       luck.value = Math.max(0, Math.min(1, v))
@@ -215,8 +255,7 @@ export function useLotteryData() {
       seed.value += 1
     },
     setEvalWeeks: (w: number) => {
-      const clamped = Math.max(1, Math.min(35, Math.trunc(w || 1)))
-      evalWeeks.value = clamped
+      evalWeeks.value = Math.max(1, Math.min(35, Math.trunc(w || 1)))
     },
     setUnitPrice: (u: number) => {
       if (u > 0) unitPrice.value = u

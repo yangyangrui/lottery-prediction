@@ -1,9 +1,10 @@
 import { computed, readonly, ref } from 'vue'
 
 import type { PlwRecord } from '@/api/history'
-import { settleUserTicket, type SettledSimTicket, type UserSimTicket } from '@/utils/betSimulator'
+import { settleUserTicket, type OddsTable, type SettledSimTicket, type UserSimTicket } from '@/utils/betSimulator'
+import type { PositionedBetLine } from '@/utils/fourDigitEngine'
 
-const STORAGE_KEY = 'plw_duplex_tickets_v4'
+const STORAGE_KEY = 'plw_mixed_tickets_v5'
 
 function load(): UserSimTicket[] {
   try {
@@ -27,12 +28,10 @@ const tickets = ref<UserSimTicket[]>(load())
 
 export interface AddTicketInput {
   targetPeriod: string
-  playLabel: string
-  mask: readonly boolean[]
-  picks: number[][]
-  combos: number
+  summaryLabel: string
+  lines: PositionedBetLine[]
   unitPrice: number
-  prizePerHit: number
+  odds: OddsTable
 }
 
 function addTicket(input: AddTicketInput) {
@@ -42,13 +41,12 @@ function addTicket(input: AddTicketInput) {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     createdAt: `${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
     targetPeriod: input.targetPeriod,
-    playLabel: input.playLabel,
-    mask: [...input.mask],
-    picks: input.picks.map((p) => [...p]),
-    combos: input.combos,
+    summaryLabel: input.summaryLabel,
+    lines: input.lines,
+    totalCombos: input.lines.length,
     unitPrice: input.unitPrice,
-    prizePerHit: input.prizePerHit,
-    cost: Number((input.combos * input.unitPrice).toFixed(2)),
+    odds: { ...input.odds },
+    cost: Number((input.lines.length * input.unitPrice).toFixed(2)),
   }
   tickets.value = [ticket, ...tickets.value].slice(0, 300)
   save(tickets.value)

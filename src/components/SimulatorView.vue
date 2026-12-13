@@ -4,13 +4,12 @@ import { computed, ref } from 'vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
-import { tierOf, type Tier } from '@/utils/fourDigitEngine'
+import { ALL_TIERS, TIER_NAMES, type Tier } from '@/utils/fourDigitEngine'
 
 const {
   records,
   loading,
   errorText,
-  mask,
   evalWeeks,
   maxAvailableWeeks,
   unitPrice,
@@ -38,6 +37,27 @@ const expandedDayPeriod = ref<string | null>(null)
 const showNextCodes = ref(false)
 const copyTip = ref('')
 
+const weeksModel = computed({
+  get: () => evalWeeks.value,
+  set: (v: number) => setEvalWeeks(Number(v) || 1),
+})
+const unitModel = computed({
+  get: () => unitPrice.value,
+  set: (v: number) => setUnitPrice(Number(v) || 2),
+})
+const bankrollModel = computed({
+  get: () => bankroll.value,
+  set: (v: number) => setBankroll(Number(v) || 2000),
+})
+
+function onOddsChange(t: Tier, event: Event) {
+  const val = Number((event.target as HTMLInputElement).value)
+  if (val > 0) setOdds(t, val)
+}
+
+function toggleWeek(wk: number) {
+  expandedWeek.value = expandedWeek.value === wk ? null : wk
+}
 function toggleDayCodes(period: string) {
   expandedDayPeriod.value = expandedDayPeriod.value === period ? null : period
 }
@@ -54,40 +74,10 @@ async function copyList(codes: string[], label: string) {
   }
 }
 
-const currentTier = computed<Tier>(() => tierOf(mask.value) as Tier)
-
-const currentOdds = computed({
-  get: () => odds.value[currentTier.value],
-  set: (v: number) => setOdds(currentTier.value, Number(v) || odds.value[currentTier.value]),
-})
-
-const unitModel = computed({
-  get: () => unitPrice.value,
-  set: (v: number) => setUnitPrice(Number(v) || 2),
-})
-
-const weeksModel = computed({
-  get: () => evalWeeks.value,
-  set: (v: number) => setEvalWeeks(Number(v) || 1),
-})
-
-const bankrollModel = computed({
-  get: () => bankroll.value,
-  set: (v: number) => setBankroll(Number(v) || 2000),
-})
-
-/** 模型 vs 随机 双曲线 SVG 坐标 */
 const curveGeo = computed(() => {
   const pts = simReport.value?.curve ?? []
   if (pts.length === 0) {
-    return {
-      modelPoly: '',
-      randomPoly: '',
-      zeroY: 80,
-      minVal: 0,
-      maxVal: 0,
-      ticks: [] as Array<{ x: number; label: string }>,
-    }
+    return { modelPoly: '', randomPoly: '', zeroY: 80, minVal: 0, maxVal: 0, ticks: [] as Array<{ x: number; label: string }> }
   }
   const allVals = [0, ...pts.map((p) => p.model), ...pts.map((p) => p.random)]
   const minVal = Math.min(...allVals)
@@ -106,18 +96,17 @@ const curveGeo = computed(() => {
   const toX = (idx: number) => padL + (pts.length === 1 ? innerW / 2 : (idx / (pts.length - 1)) * innerW)
   const toY = (v: number) => padT + ((maxVal - v) / span) * innerH
 
-  const modelPoly = pts.map((p, i) => `${toX(i).toFixed(1)},${toY(p.model).toFixed(1)}`).join(' ')
-  const randomPoly = pts.map((p, i) => `${toX(i).toFixed(1)},${toY(p.random).toFixed(1)}`).join(' ')
-  const ticks = pts
-    .map((p, i) => ({ x: toX(i), label: p.period.slice(-3), show: i % 7 === 0 || i === pts.length - 1 }))
-    .filter((t) => t.show)
-
-  return { modelPoly, randomPoly, zeroY: toY(0), minVal, maxVal, ticks }
+  return {
+    modelPoly: pts.map((p, i) => `${toX(i).toFixed(1)},${toY(p.model).toFixed(1)}`).join(' '),
+    randomPoly: pts.map((p, i) => `${toX(i).toFixed(1)},${toY(p.random).toFixed(1)}`).join(' '),
+    zeroY: toY(0),
+    minVal,
+    maxVal,
+    ticks: pts
+      .map((p, i) => ({ x: toX(i), label: p.period.slice(-3), show: i % 7 === 0 || i === pts.length - 1 }))
+      .filter((t) => t.show),
+  }
 })
-
-function toggleWeek(wk: number) {
-  expandedWeek.value = expandedWeek.value === wk ? null : wk
-}
 
 function money(v: number, sign = false) {
   const abs = Math.abs(v).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
@@ -135,27 +124,17 @@ function pct(r: number, sign = false) {
     <div class="page-inner">
       <section class="card head-bar">
         <div>
-          <h2>7天周期平投盈亏（每期都打 · 不止盈 · 模型 vs 随机对照）</h2>
+          <h2>混合打法 · 7天周期平投盈亏（每期动态换位 · 模型 vs 随机对照）</h2>
           <p class="sub-desc">
-            严格按每期都打、平投 1 倍、中奖也不停手来核算真实盈亏，并带入虚拟本金检测会不会打穿（破产），与纯随机选号同场对比。
+            支持 2/3/4/5 字定自由混搭，每期动态轮换定位与组合池内抽样，严格按每期都打、平投 1 倍核算真实盈亏。
           </p>
         </div>
 
         <div class="mode-tabs">
-          <button
-            type="button"
-            class="mode-btn"
-            :class="{ 'is-on': viewMode === 'weekly' }"
-            @click="viewMode = 'weekly'"
-          >
+          <button type="button" class="mode-btn" :class="{ 'is-on': viewMode === 'weekly' }" @click="viewMode = 'weekly'">
             7天历史实测
           </button>
-          <button
-            type="button"
-            class="mode-btn"
-            :class="{ 'is-on': viewMode === 'mine' }"
-            @click="viewMode = 'mine'"
-          >
+          <button type="button" class="mode-btn" :class="{ 'is-on': viewMode === 'mine' }" @click="viewMode = 'mine'">
             我的模拟单 ({{ settledTickets.length }})
           </button>
         </div>
@@ -167,7 +146,6 @@ function pct(r: number, sign = false) {
       </div>
 
       <template v-if="viewMode === 'weekly'">
-        <!-- 参数设置区 -->
         <section class="card param-card">
           <PlaySetup />
 
@@ -176,7 +154,7 @@ function pct(r: number, sign = false) {
               <span class="p-lbl">测试周数</span>
               <div class="pill-row">
                 <button
-                  v-for="w in [1, 4, 8, 12, 20, 30]"
+                  v-for="w in [1, 3, 8, 12, 20, 30]"
                   :key="w"
                   type="button"
                   class="chip-btn"
@@ -189,218 +167,175 @@ function pct(r: number, sign = false) {
               </div>
               <label class="num-field">
                 <span>自定义</span>
-                <input
-                  v-model.number="weeksModel"
-                  type="number"
-                  min="1"
-                  :max="maxAvailableWeeks"
-                  step="1"
-                  class="field-input weeks-in"
-                />
-                <span>周 ({{ evalWeeks * 7 }}期)</span>
+                <input v-model.number="weeksModel" type="number" min="1" :max="maxAvailableWeeks" class="field-input w-in" />
+                <span>周({{ evalWeeks * 7 }}期)</span>
               </label>
             </div>
 
             <label class="num-field">
-              <span>单注金额(元)</span>
-              <input v-model.number="unitModel" type="number" min="0.5" step="0.5" class="field-input" />
+              <span>单注(元)</span>
+              <input v-model.number="unitModel" type="number" min="0.5" step="0.5" class="field-input w-in" />
             </label>
-
-            <label class="num-field">
-              <span>当前玩法赔率(1:X)</span>
-              <input v-model.number="currentOdds" type="number" min="10" step="10" class="field-input" />
-            </label>
-
             <label class="num-field">
               <span>虚拟本金(元)</span>
               <input v-model.number="bankrollModel" type="number" min="100" step="500" class="field-input" />
             </label>
           </div>
+
+          <div class="param-row border-t">
+            <span class="p-lbl">各档赔率(1:X)</span>
+            <label v-for="t in ALL_TIERS" :key="t" class="num-field">
+              <span>{{ TIER_NAMES[t] }}</span>
+              <input
+                type="number"
+                min="10"
+                class="field-input odds-in"
+                :value="odds[t]"
+                @input="onOddsChange(t, $event)"
+              />
+            </label>
+          </div>
         </section>
 
-        <div v-if="loading && !simReport" class="loading-box">正在运行历史每期平投对比…</div>
+        <div v-if="loading && !simReport" class="loading-box">正在运行混合打法历史对比…</div>
 
         <template v-if="simReport">
-          <!-- 下期要打的号码（点击展开显示） -->
+          <!-- 下期混合号码点击展开 -->
           <section v-if="nextPrediction" class="card next-codes-card">
             <button type="button" class="next-codes-head" @click="showNextCodes = !showNextCodes">
               <div class="nc-left">
-                <span class="nc-tag">下期方案</span>
-                <strong class="mono">
-                  第 {{ nextPrediction.targetPeriod }} 期 · {{ nextPrediction.playLabel }} · 共 {{ nextPrediction.combos }} 注
-                </strong>
-                <small v-if="nextPrediction.fullCombos > nextPrediction.combos" class="muted">
-                  （先整理 {{ nextPrediction.fullCombos }} 组核心组合，再按运气抽 {{ nextPrediction.combos }} 注）
-                </small>
+                <span class="nc-tag">下期混合单</span>
+                <strong class="mono">第 {{ nextPrediction.targetPeriod }} 期 · {{ nextPrediction.summaryLabel }}</strong>
+                <small class="muted">（动态主攻：{{ nextPrediction.focusSummary }}）</small>
               </div>
               <span class="nc-toggle">{{ showNextCodes ? '收起号码 ▲' : '点击查看要打的号码 ▼' }}</span>
             </button>
 
             <div v-if="showNextCodes" class="next-codes-body">
               <div class="nc-toolbar">
-                <span class="muted small">点击下方按钮可直接复制去打码：</span>
+                <span class="muted small">绿=二字定 · 金=三字定 · 蓝=四字定 · 紫=五字定</span>
                 <span v-if="copyTip" class="green small">{{ copyTip }}</span>
                 <button
                   type="button"
                   class="chip-btn"
-                  @click="copyList(nextPrediction.lines.map((l) => l.code5), `第 ${nextPrediction.targetPeriod} 期 ${nextPrediction.combos} 注`)"
+                  @click="copyList(nextPrediction.lines.map((l) => l.code5), `第 ${nextPrediction.targetPeriod} 期 ${nextPrediction.totalCombos} 注`)"
                 >
-                  一键复制这 {{ nextPrediction.combos }} 注
+                  一键复制全部 {{ nextPrediction.totalCombos }} 注
                 </button>
               </div>
               <div class="codes-wrap mono">
-                <span v-for="l in nextPrediction.lines" :key="l.code5" class="code-pill is-gold">
+                <span v-for="l in nextPrediction.lines" :key="l.code5" class="code-pill" :class="`is-t${l.tier}`">
                   {{ l.code5 }}
                 </span>
               </div>
             </div>
           </section>
 
-          <!-- 压力警示条（破产 / 最大连黑 / 回本门槛） -->
+          <!-- 本金压力测试条 -->
           <section
             class="pressure-bar"
             :class="simReport.model.bustPeriod ? 'is-bust' : simReport.model.net >= 0 ? 'is-ok' : 'is-warn'"
           >
-            <div class="p-line">
+            <div>
               <strong>本金压力测试（初始 ¥{{ simReport.bankroll.toLocaleString() }}）：</strong>
               <template v-if="simReport.model.bustPeriod">
-                <span class="red">
-                  已在第 {{ simReport.model.bustPeriod }} 期本金不足破产！（最低余额 {{ money(simReport.model.minBalance) }}）
-                </span>
+                <span class="red">已在第 {{ simReport.model.bustPeriod }} 期破产！（最低余额 {{ money(simReport.model.minBalance) }}）</span>
               </template>
               <template v-else>
-                <span>
-                  未破产，期末余额 <b class="mono">{{ money(simReport.model.finalBalance) }}</b>（最低余额 {{ money(simReport.model.minBalance) }}）
-                </span>
+                <span>期末余额 <b class="mono">{{ money(simReport.model.finalBalance) }}</b>（最低余额 {{ money(simReport.model.minBalance) }}）</span>
               </template>
             </div>
             <div class="p-meta mono">
-              每期固定花 {{ money(simReport.costPerPeriod) }}（{{ simReport.combos }}注）·
-              {{ simReport.totalPeriods }}期至少要中 <b>{{ simReport.breakEvenHits }}</b> 期才能回本（理论随机期望 {{ simReport.theoryExpectedHits }} 期）·
-              模型最长连黑 <b>{{ simReport.model.longestLoseStreak }}</b> 期
+              每期投入 {{ money(simReport.costPerPeriod) }}（{{ simReport.combosPerPeriod }}注）·
+              每期理论期望 {{ money(simReport.theoryExpectedPerPeriod, true) }} ·
+              模型最长连黑 {{ simReport.model.longestLoseStreak }} 期
             </div>
           </section>
 
-          <!-- 模型 vs 随机 核心对比 KPI -->
+          <!-- 模型 vs 随机 对比 KPI -->
           <section class="compare-grid">
-            <div class="card side-card is-model">
+            <div class="card side-card">
               <div class="side-head">
                 <span class="dot is-gold" />
-                <h3>模型 + 运气选号</h3>
+                <h3>混合模型 + 动态选位</h3>
                 <span class="mono" :class="simReport.model.net >= 0 ? 'green' : 'red'">
                   {{ money(simReport.model.net, true) }} ({{ pct(simReport.model.roi, true) }})
                 </span>
               </div>
               <div class="side-stats mono">
-                <div><span>命中期数</span><b>{{ simReport.model.hits }} / {{ simReport.totalPeriods }}</b></div>
+                <div><span>有奖期数</span><b>{{ simReport.model.winPeriods }} / {{ simReport.totalPeriods }}</b></div>
                 <div><span>盈利周数</span><b>{{ simReport.model.profitableWeeks }} / {{ simReport.totalWeeks }} 周</b></div>
+                <div>
+                  <span>各档命中注数</span>
+                  <b class="small-b">
+                    二{{ simReport.model.hitsByTier[2] }} 三{{ simReport.model.hitsByTier[3] }} 四{{ simReport.model.hitsByTier[4] }} 五{{ simReport.model.hitsByTier[5] }}
+                  </b>
+                </div>
                 <div><span>最大回撤</span><b class="red">{{ money(simReport.model.maxDrawdown) }}</b></div>
-                <div><span>最长连黑</span><b>{{ simReport.model.longestLoseStreak }} 期</b></div>
               </div>
             </div>
 
-            <div class="card side-card is-random">
+            <div class="card side-card">
               <div class="side-head">
                 <span class="dot is-gray" />
-                <h3>纯随机对照组（同注数）</h3>
+                <h3>纯随机混合对照（同配比）</h3>
                 <span class="mono" :class="simReport.random.net >= 0 ? 'green' : 'red'">
                   {{ money(simReport.random.net, true) }} ({{ pct(simReport.random.roi, true) }})
                 </span>
               </div>
               <div class="side-stats mono">
-                <div><span>命中期数</span><b>{{ simReport.random.hits }} / {{ simReport.totalPeriods }}</b></div>
+                <div><span>有奖期数</span><b>{{ simReport.random.winPeriods }} / {{ simReport.totalPeriods }}</b></div>
                 <div><span>盈利周数</span><b>{{ simReport.random.profitableWeeks }} / {{ simReport.totalWeeks }} 周</b></div>
+                <div>
+                  <span>各档命中注数</span>
+                  <b class="small-b">
+                    二{{ simReport.random.hitsByTier[2] }} 三{{ simReport.random.hitsByTier[3] }} 四{{ simReport.random.hitsByTier[4] }} 五{{ simReport.random.hitsByTier[5] }}
+                  </b>
+                </div>
                 <div><span>最大回撤</span><b class="red">{{ money(simReport.random.maxDrawdown) }}</b></div>
-                <div><span>最长连黑</span><b>{{ simReport.random.longestLoseStreak }} 期</b></div>
               </div>
             </div>
           </section>
 
-          <!-- 模型 vs 随机 资金曲线 -->
+          <!-- 双曲线 -->
           <section class="card">
             <div class="sec-head">
-              <h3>累计净盈亏走势：模型 vs 随机对照（每期都打、平投 1 倍）</h3>
+              <h3>累计净盈亏走势：混合模型 vs 纯随机对照</h3>
               <div class="legend">
-                <span><i class="swatch is-gold" />模型+运气</span>
+                <span><i class="swatch is-gold" />混合模型</span>
                 <span><i class="swatch is-gray" />纯随机对照</span>
               </div>
             </div>
-
             <div class="curve-wrap">
               <svg class="curve-svg" viewBox="0 0 680 172">
-                <line
-                  x1="62"
-                  :y1="curveGeo.zeroY"
-                  x2="664"
-                  :y2="curveGeo.zeroY"
-                  stroke="#6e7681"
-                  stroke-dasharray="4 4"
-                />
+                <line x1="62" :y1="curveGeo.zeroY" x2="664" :y2="curveGeo.zeroY" stroke="#6e7681" stroke-dasharray="4 4" />
                 <text x="56" :y="curveGeo.zeroY + 3" text-anchor="end" fill="#8b949e" font-size="10">0</text>
-                <text x="56" y="20" text-anchor="end" fill="#3fb950" font-size="9">
-                  {{ Math.round(curveGeo.maxVal) }}
-                </text>
-                <text x="56" y="148" text-anchor="end" fill="#f85149" font-size="9">
-                  {{ Math.round(curveGeo.minVal) }}
-                </text>
-
-                <polyline
-                  :points="curveGeo.randomPoly"
-                  fill="none"
-                  stroke="#8b949e"
-                  stroke-width="1.8"
-                  stroke-dasharray="5 3"
-                  stroke-linejoin="round"
-                />
-                <polyline
-                  :points="curveGeo.modelPoly"
-                  fill="none"
-                  stroke="#f0a500"
-                  stroke-width="2.3"
-                  stroke-linejoin="round"
-                />
-
-                <text
-                  v-for="t in curveGeo.ticks"
-                  :key="t.x"
-                  :x="t.x"
-                  y="165"
-                  text-anchor="middle"
-                  fill="#6e7681"
-                  font-size="9"
-                >
-                  {{ t.label }}
-                </text>
+                <text x="56" y="20" text-anchor="end" fill="#3fb950" font-size="9">{{ Math.round(curveGeo.maxVal) }}</text>
+                <text x="56" y="148" text-anchor="end" fill="#f85149" font-size="9">{{ Math.round(curveGeo.minVal) }}</text>
+                <polyline :points="curveGeo.randomPoly" fill="none" stroke="#8b949e" stroke-width="1.8" stroke-dasharray="5 3" stroke-linejoin="round" />
+                <polyline :points="curveGeo.modelPoly" fill="none" stroke="#f0a500" stroke-width="2.3" stroke-linejoin="round" />
+                <text v-for="t in curveGeo.ticks" :key="t.x" :x="t.x" y="165" text-anchor="middle" fill="#6e7681" font-size="9">{{ t.label }}</text>
               </svg>
             </div>
           </section>
 
-          <!-- 逐周 7 天明细 -->
+          <!-- 逐周 7 天明细 + 点击某天展开当期混合号码 -->
           <section class="card">
-            <h3 class="tbl-h3">逐周（每 7 期打满）盈亏对比（点击展开 7 天明细）</h3>
+            <h3 class="tbl-h3">逐周（7期）明细（点击任意一天查看当期动态打法与全部号码）</h3>
             <div class="week-list">
-              <div
-                v-for="wk in simReport.weeksNewestFirst"
-                :key="wk.weekIndex"
-                class="week-box"
-                :class="{ 'is-win': wk.modelProfit > 0 }"
-              >
+              <div v-for="wk in simReport.weeksNewestFirst" :key="wk.weekIndex" class="week-box" :class="{ 'is-win': wk.modelProfit > 0 }">
                 <button type="button" class="week-summary" @click="toggleWeek(wk.weekIndex)">
                   <div class="wk-col">
                     <strong class="mono">{{ wk.label }}</strong>
                     <small class="muted">{{ wk.startPeriod }} ~ {{ wk.endPeriod }}</small>
                   </div>
-
                   <div class="wk-mid mono">
                     <span>周投入 {{ money(wk.cost) }}</span>
-                    <span>模型中 <b>{{ wk.modelHits }}</b> 期</span>
-                    <span class="muted">随机中 {{ wk.randomHits }} 期</span>
+                    <span>模型有奖 <b>{{ wk.modelWinDays }}</b> 天</span>
+                    <span class="muted">随机有奖 {{ wk.randomWinDays }} 天</span>
                   </div>
-
                   <div class="wk-right mono">
-                    <strong :class="wk.modelProfit >= 0 ? 'green' : 'red'">
-                      模型 {{ money(wk.modelProfit, true) }}
-                    </strong>
+                    <strong :class="wk.modelProfit >= 0 ? 'green' : 'red'">模型 {{ money(wk.modelProfit, true) }}</strong>
                     <small class="muted">随机 {{ money(wk.randomProfit, true) }}</small>
                   </div>
                 </button>
@@ -412,68 +347,61 @@ function pct(r: number, sign = false) {
                         <th>周进度</th>
                         <th>期号</th>
                         <th>开奖号</th>
-                        <th>当期成本</th>
-                        <th>模型命中</th>
-                        <th>随机命中</th>
-                        <th>模型本周累计</th>
-                        <th>当期号码</th>
+                        <th>当期动态定位</th>
+                        <th>模型中奖</th>
+                        <th>随机中奖</th>
+                        <th>本周累计</th>
+                        <th>号码</th>
                       </tr>
                     </thead>
                     <tbody>
                       <template v-for="d in wk.days" :key="d.period">
-                        <tr
-                          class="clickable-row"
-                          :class="{ 'is-hit': d.modelHit }"
-                          @click="toggleDayCodes(d.period)"
-                        >
+                        <tr class="clickable-row" :class="{ 'is-hit': d.modelHit }" @click="toggleDayCodes(d.period)">
                           <td>第{{ d.dayIndex }}天</td>
                           <td>{{ d.period }}</td>
-                          <td class="gold">{{ d.actual4Str }}</td>
-                          <td>{{ money(d.cost) }}</td>
-                          <td :class="d.modelHit ? 'green' : 'muted'">
-                            {{ d.modelHit ? `中 ${money(d.modelPrize)}` : '未中' }}
-                          </td>
-                          <td :class="d.randomHit ? 'cyan' : 'muted'">
-                            {{ d.randomHit ? `中 ${money(d.randomPrize)}` : '未中' }}
-                          </td>
-                          <td :class="d.modelWeekCum >= 0 ? 'green' : 'red'">
-                            {{ money(d.modelWeekCum, true) }}
-                          </td>
+                          <td class="gold">{{ d.actual5Str }}</td>
+                          <td class="focus-td">{{ d.focusSummary }}</td>
+                          <td :class="d.modelHit ? 'green' : 'muted'">{{ d.modelHit ? money(d.modelPrize) : '—' }}</td>
+                          <td :class="d.randomHit ? 'cyan' : 'muted'">{{ d.randomHit ? money(d.randomPrize) : '—' }}</td>
+                          <td :class="d.modelWeekCum >= 0 ? 'green' : 'red'">{{ money(d.modelWeekCum, true) }}</td>
                           <td>
-                            <span class="look-btn">
-                              {{ expandedDayPeriod === d.period ? '收起' : `看${d.modelCodes5.length}注` }}
-                            </span>
+                            <span class="look-btn">{{ expandedDayPeriod === d.period ? '收起' : `看${d.modelLines.length}注` }}</span>
                           </td>
                         </tr>
                         <tr v-if="expandedDayPeriod === d.period" class="codes-expand-row">
                           <td colspan="8">
                             <div class="day-codes-panel">
                               <div class="dc-head">
-                                <span class="gold">模型当期所打（{{ d.modelCodes5.length }}注）：</span>
-                                <span v-if="d.matchedModelCode5" class="green">命中 {{ d.matchedModelCode5 }}</span>
-                              </div>
-                              <div class="codes-wrap mono">
-                                <span
-                                  v-for="c in d.modelCodes5"
-                                  :key="'m-' + c"
-                                  class="code-pill"
-                                  :class="{ 'is-exact': c === d.matchedModelCode5 }"
-                                >
-                                  {{ c }}
+                                <span class="gold">模型当期混合所打（{{ d.modelLines.length }}注）：</span>
+                                <span v-if="d.matchedModelCodes5.length > 0" class="green">
+                                  命中 {{ d.matchedModelCodes5.join(' ') }}
                                 </span>
                               </div>
+                              <div class="codes-wrap mono">
+                                <span
+                                  v-for="l in d.modelLines"
+                                  :key="'m-' + l.code5"
+                                  class="code-pill"
+                                  :class="[`is-t${l.tier}`, { 'is-exact': d.matchedModelCodes5.includes(l.code5) }]"
+                                >
+                                  {{ l.code5 }}
+                                </span>
+                              </div>
+
                               <div class="dc-head mt-8">
-                                <span class="muted">纯随机对照当期所打（{{ d.randomCodes5.length }}注）：</span>
-                                <span v-if="d.matchedRandomCode5" class="cyan">命中 {{ d.matchedRandomCode5 }}</span>
+                                <span class="muted">纯随机对照当期所打（{{ d.randomLines.length }}注）：</span>
+                                <span v-if="d.matchedRandomCodes5.length > 0" class="cyan">
+                                  命中 {{ d.matchedRandomCodes5.join(' ') }}
+                                </span>
                               </div>
                               <div class="codes-wrap mono">
                                 <span
-                                  v-for="c in d.randomCodes5"
-                                  :key="'r-' + c"
+                                  v-for="l in d.randomLines"
+                                  :key="'r-' + l.code5"
                                   class="code-pill is-dim"
-                                  :class="{ 'is-rand-exact': c === d.matchedRandomCode5 }"
+                                  :class="{ 'is-rand-exact': d.matchedRandomCodes5.includes(l.code5) }"
                                 >
-                                  {{ c }}
+                                  {{ l.code5 }}
                                 </span>
                               </div>
                             </div>
@@ -489,19 +417,19 @@ function pct(r: number, sign = false) {
         </template>
       </template>
 
-      <!-- ==================== 我的手动模拟单 ==================== -->
+      <!-- 我的手动模拟单 -->
       <template v-else>
         <section class="compare-grid">
           <div class="card side-card">
             <div class="side-head">
-              <h3>我的模拟单汇总</h3>
+              <h3>我的混合模拟单汇总</h3>
               <span class="mono" :class="mySummary.net >= 0 ? 'green' : 'red'">
                 {{ money(mySummary.net, true) }} ({{ pct(mySummary.roi, true) }})
               </span>
             </div>
             <div class="side-stats mono">
               <div><span>总单数</span><b>{{ mySummary.total }}（待开 {{ mySummary.pending }}）</b></div>
-              <div><span>命中单数</span><b class="green">{{ mySummary.wins }} / {{ mySummary.settled }}</b></div>
+              <div><span>有奖单数</span><b class="green">{{ mySummary.wins }} / {{ mySummary.settled }}</b></div>
               <div><span>累计投入</span><b>{{ money(mySummary.totalCost) }}</b></div>
               <div><span>累计奖金</span><b class="gold">{{ money(mySummary.totalPrize) }}</b></div>
             </div>
@@ -510,48 +438,38 @@ function pct(r: number, sign = false) {
 
         <section class="card">
           <div class="sec-head">
-            <h3>我的模拟打码记录</h3>
-            <button v-if="settledTickets.length > 0" type="button" class="chip-btn" @click="clearTickets">
-              清空记录
-            </button>
+            <h3>我的模拟记录</h3>
+            <button v-if="settledTickets.length > 0" type="button" class="chip-btn" @click="clearTickets">清空记录</button>
           </div>
-
           <div v-if="settledTickets.length === 0" class="empty-box">
-            还没有记录。在「选号预测」页点「记入模拟单」，开奖后这里会自动结算盈亏。
+            还没有记录。在「选号预测」页点「记入模拟单」，开奖后这里会自动按各档赔率结算盈亏。
           </div>
-
           <div v-else class="ticket-list">
             <div v-for="t in settledTickets" :key="t.id" class="ticket-item">
               <div class="t-head">
                 <div>
                   <strong class="mono">第 {{ t.targetPeriod }} 期</strong>
-                  <span class="t-lbl">{{ t.playLabel }}</span>
+                  <span class="t-lbl">{{ t.summaryLabel }}</span>
                   <small class="muted">{{ t.createdAt }}</small>
                 </div>
                 <div class="t-right">
-                  <span
-                    class="status-pill"
-                    :class="t.status === 'won' ? 'is-won' : t.status === 'lost' ? 'is-lost' : 'is-pending'"
-                  >
+                  <span class="status-pill" :class="t.status === 'won' ? 'is-won' : t.status === 'lost' ? 'is-lost' : 'is-pending'">
                     {{ t.status === 'won' ? '中奖' : t.status === 'lost' ? '未中' : '待开奖' }}
                   </span>
                   <button type="button" class="del-btn" @click="removeTicket(t.id)">删除</button>
                 </div>
               </div>
-
               <div class="t-body mono">
-                选号：
-                <span v-for="(arr, p) in t.picks" :key="p" class="pick-seg">
-                  {{ ['万', '千', '百', '十', '个'][p] }}:{{ t.mask[p] ? arr.join('') : 'X' }}
-                </span>
-                <div v-if="t.actual4Str" class="muted">实际开奖：<b>{{ t.actual4Str }}</b></div>
+                号码：{{ t.lines.map((l) => l.code5).join(' ') }}
+                <div v-if="t.actual5Str" class="muted">
+                  开奖：<b>{{ t.actual5Str }}</b>
+                  <span v-if="t.matchedCodes5.length > 0" class="green"> · 命中 {{ t.matchedCodes5.join(' ') }}</span>
+                </div>
               </div>
-
               <div class="t-foot mono">
-                <span>{{ t.combos }}注 × ¥{{ t.unitPrice }} = 成本 {{ money(t.cost) }}</span>
+                <span>{{ t.totalCombos }}注 × ¥{{ t.unitPrice }} = 成本 {{ money(t.cost) }}</span>
                 <span v-if="t.status !== 'pending'">
-                  奖金 {{ money(t.prize) }} · 盈亏
-                  <b :class="t.profit >= 0 ? 'green' : 'red'">{{ money(t.profit, true) }}</b>
+                  奖金 {{ money(t.prize) }} · 盈亏 <b :class="t.profit >= 0 ? 'green' : 'red'">{{ money(t.profit, true) }}</b>
                 </span>
               </div>
             </div>
@@ -626,7 +544,7 @@ function pct(r: number, sign = false) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
 }
 .border-t {
   padding-top: 12px;
@@ -644,22 +562,116 @@ function pct(r: number, sign = false) {
 }
 .pill-row {
   display: flex;
-  gap: 6px;
+  gap: 5px;
+  flex-wrap: wrap;
 }
 .num-field {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-size: 12px;
   color: var(--text-secondary);
 }
 .num-field input {
-  width: 84px;
-  padding: 5px 8px;
-  font-size: 13px;
+  width: 82px;
+  padding: 4px 7px;
+  font-size: 12px;
 }
-.num-field input.weeks-in {
-  width: 62px;
+.num-field input.w-in {
+  width: 58px;
+}
+.num-field input.odds-in {
+  width: 72px;
+}
+.next-codes-card {
+  padding: 0;
+  overflow: hidden;
+}
+.next-codes-head {
+  width: 100%;
+  padding: 12px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  text-align: left;
+}
+.nc-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nc-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.nc-toggle {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.next-codes-body {
+  padding: 0 16px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.nc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0 8px;
+}
+.codes-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+.code-pill {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.code-pill.is-t2 {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
+}
+.code-pill.is-t3 {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.code-pill.is-t4 {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 35%, var(--border));
+}
+.code-pill.is-t5 {
+  color: #bc8cff;
+  border-color: rgba(188, 140, 255, 0.4);
+}
+.code-pill.is-dim {
+  color: var(--text-muted);
+}
+.code-pill.is-exact {
+  background: color-mix(in srgb, var(--success) 24%, transparent);
+  border-color: var(--success);
+  color: var(--success);
+  font-weight: 700;
+}
+.code-pill.is-rand-exact {
+  background: color-mix(in srgb, var(--info) 24%, transparent);
+  border-color: var(--info);
+  color: var(--info);
+  font-weight: 700;
 }
 .pressure-bar {
   border-radius: 10px;
@@ -733,6 +745,9 @@ function pct(r: number, sign = false) {
 }
 .side-stats b {
   font-size: 15px;
+}
+.small-b {
+  font-size: 12px !important;
 }
 .sec-head {
   display: flex;
@@ -837,6 +852,10 @@ function pct(r: number, sign = false) {
 .day-table th {
   color: var(--text-muted);
 }
+.focus-td {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
 .day-table tr.is-hit {
   background: color-mix(in srgb, var(--success) 10%, transparent);
 }
@@ -871,88 +890,6 @@ function pct(r: number, sign = false) {
 }
 .mt-8 {
   margin-top: 6px;
-}
-.next-codes-card {
-  padding: 0;
-  overflow: hidden;
-}
-.next-codes-head {
-  width: 100%;
-  padding: 12px 16px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  text-align: left;
-}
-.next-codes-head:hover {
-  background: rgba(255, 255, 255, 0.02);
-}
-.nc-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.nc-tag {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
-}
-.nc-toggle {
-  font-size: 12px;
-  color: var(--accent);
-  font-weight: 600;
-}
-.next-codes-body {
-  padding: 0 16px 14px;
-  border-top: 1px solid var(--border-subtle);
-}
-.nc-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 10px 0 8px;
-}
-.codes-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  max-height: 180px;
-  overflow-y: auto;
-}
-.code-pill {
-  padding: 3px 7px;
-  border-radius: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--text);
-}
-.code-pill.is-gold {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-}
-.code-pill.is-dim {
-  color: var(--text-muted);
-}
-.code-pill.is-exact {
-  background: color-mix(in srgb, var(--success) 22%, transparent);
-  border-color: var(--success);
-  color: var(--success);
-  font-weight: 700;
-}
-.code-pill.is-rand-exact {
-  background: color-mix(in srgb, var(--info) 22%, transparent);
-  border-color: var(--info);
-  color: var(--info);
-  font-weight: 700;
 }
 .ticket-list {
   display: flex;
@@ -1010,9 +947,8 @@ function pct(r: number, sign = false) {
 }
 .t-body {
   font-size: 12px;
-}
-.pick-seg {
-  margin-right: 10px;
+  word-break: break-all;
+  line-height: 1.5;
 }
 .t-foot {
   padding-top: 8px;
@@ -1041,6 +977,9 @@ function pct(r: number, sign = false) {
 }
 .muted {
   color: var(--text-muted);
+}
+.small {
+  font-size: 12px;
 }
 .gold {
   color: var(--accent);

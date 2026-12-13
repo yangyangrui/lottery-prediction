@@ -3,17 +3,17 @@ import { computed, ref } from 'vue'
 
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
-import { FIVE_POSITIONS } from '@/utils/fourDigitEngine'
 
 const { loading, errorText, evalWeeks, maxAvailableWeeks, backtestRows, setEvalWeeks, refresh } = useLotteryData()
+
+const onlyHits = ref(false)
+const searchQuery = ref('')
+const expandedPeriod = ref<string | null>(null)
 
 const weeksModel = computed({
   get: () => evalWeeks.value,
   set: (v: number) => setEvalWeeks(Number(v) || 1),
 })
-
-const onlyHits = ref(false)
-const searchQuery = ref('')
 
 const newestFirst = computed(() => [...backtestRows.value].reverse())
 
@@ -21,7 +21,7 @@ const filteredRows = computed(() => {
   const q = searchQuery.value.trim()
   return newestFirst.value.filter((r) => {
     if (q && !r.period.includes(q) && !r.day.includes(q)) return false
-    if (onlyHits.value) return r.modelHit || r.randomHit
+    if (onlyHits.value) return r.modelMatched.length > 0 || r.randomMatched.length > 0
     return true
   })
 })
@@ -29,16 +29,20 @@ const filteredRows = computed(() => {
 const stats = computed(() => {
   const rows = backtestRows.value
   const total = rows.length
-  const modelHits = rows.filter((r) => r.modelHit).length
-  const randomHits = rows.filter((r) => r.randomHit).length
+  const modelWinPeriods = rows.filter((r) => r.modelMatched.length > 0).length
+  const randomWinPeriods = rows.filter((r) => r.randomMatched.length > 0).length
   return {
     total,
-    modelHits,
-    randomHits,
-    modelRate: total > 0 ? (modelHits / total) * 100 : 0,
-    randomRate: total > 0 ? (randomHits / total) * 100 : 0,
+    modelWinPeriods,
+    randomWinPeriods,
+    modelRate: total > 0 ? (modelWinPeriods / total) * 100 : 0,
+    randomRate: total > 0 ? (randomWinPeriods / total) * 100 : 0,
   }
 })
+
+function toggleExpand(period: string) {
+  expandedPeriod.value = expandedPeriod.value === period ? null : period
+}
 </script>
 
 <template>
@@ -47,13 +51,13 @@ const stats = computed(() => {
       <section class="card">
         <div class="top-head">
           <div>
-            <h2>往期逐期命中对照（模型+运气 vs 纯随机）</h2>
-            <p class="sub-desc">每期只用当期之前的历史数据算出复式号码，与同码数的纯随机对照直接对比。</p>
+            <h2>往期逐期命中对照（混合打法 vs 纯随机）</h2>
+            <p class="sub-desc">每期动态选位并从组合池抽样，点击任意一期可查看当期全部混合号码单。</p>
           </div>
           <div class="weeks-ctrl">
             <div class="seg">
               <button
-                v-for="w in [1, 4, 8, 12, 20, 30]"
+                v-for="w in [1, 3, 8, 12, 20, 30]"
                 :key="w"
                 type="button"
                 class="seg-btn"
@@ -65,14 +69,7 @@ const stats = computed(() => {
               </button>
             </div>
             <label class="w-custom mono small">
-              <input
-                v-model.number="weeksModel"
-                type="number"
-                min="1"
-                :max="maxAvailableWeeks"
-                step="1"
-                class="field-input w-in"
-              />
+              <input v-model.number="weeksModel" type="number" min="1" :max="maxAvailableWeeks" class="field-input w-in" />
               周({{ evalWeeks * 7 }}期)
             </label>
           </div>
@@ -92,12 +89,12 @@ const stats = computed(() => {
       <template v-if="backtestRows.length > 0">
         <section class="kpi-row mono">
           <div class="kpi-card">
-            <span class="muted small">模型+运气命中</span>
-            <strong class="gold">{{ stats.modelHits }} / {{ stats.total }} 期 ({{ stats.modelRate.toFixed(1) }}%)</strong>
+            <span class="muted small">混合模型有奖期数</span>
+            <strong class="gold">{{ stats.modelWinPeriods }} / {{ stats.total }} 期 ({{ stats.modelRate.toFixed(1) }}%)</strong>
           </div>
           <div class="kpi-card">
-            <span class="muted small">纯随机对照命中</span>
-            <strong class="cyan">{{ stats.randomHits }} / {{ stats.total }} 期 ({{ stats.randomRate.toFixed(1) }}%)</strong>
+            <span class="muted small">纯随机对照有奖期数</span>
+            <strong class="cyan">{{ stats.randomWinPeriods }} / {{ stats.total }} 期 ({{ stats.randomRate.toFixed(1) }}%)</strong>
           </div>
         </section>
 
@@ -108,55 +105,53 @@ const stats = computed(() => {
                 全部 ({{ stats.total }})
               </button>
               <button type="button" class="chip-btn" :class="{ 'is-on': onlyHits }" @click="onlyHits = true">
-                仅看任一命中
+                仅看任一中奖
               </button>
             </div>
             <input v-model="searchQuery" type="search" class="field-input search-in" placeholder="搜期号或日期" />
           </div>
 
           <div class="row-list">
-            <div v-for="r in filteredRows" :key="r.period" class="h-row" :class="{ 'is-hit': r.modelHit }">
-              <div class="c-period">
-                <strong class="mono">{{ r.period }}</strong>
-                <small class="muted">{{ r.day }}</small>
-              </div>
+            <div v-for="r in filteredRows" :key="r.period" class="h-row" :class="{ 'is-hit': r.modelMatched.length > 0 }">
+              <button type="button" class="h-summary" @click="toggleExpand(r.period)">
+                <div class="c-period">
+                  <strong class="mono">{{ r.period }}</strong>
+                  <small class="muted">{{ r.day }}</small>
+                </div>
 
-              <div class="c-open mono">
-                <span
-                  v-for="(d, idx) in r.actual5"
-                  :key="idx"
-                  class="ball"
-                  :class="{
-                    'is-hit': r.posHits[idx] === true,
-                    'is-off': r.posHits[idx] === null,
-                  }"
-                >
-                  {{ d }}
-                </span>
-              </div>
+                <div class="c-open mono">
+                  <span v-for="(d, idx) in r.actual5" :key="idx" class="ball">{{ d }}</span>
+                </div>
 
-              <div class="c-picks mono small">
-                <div>
-                  <span class="gold">模型：</span>
-                  <span v-for="(arr, p) in r.model.picks" :key="'m' + p" class="p-seg">
-                    {{ FIVE_POSITIONS[p] }}{{ r.model.mask[p] ? arr.join('') : 'X' }}
+                <div class="c-focus mono small">
+                  <div>当期定位：{{ r.model.focusSummary }}</div>
+                  <div v-if="r.modelMatched.length > 0" class="green">
+                    模型中：{{ r.modelMatched.map((l) => l.code5).join(' ') }}
+                  </div>
+                  <div v-if="r.randomMatched.length > 0" class="cyan">
+                    随机中：{{ r.randomMatched.map((l) => l.code5).join(' ') }}
+                  </div>
+                </div>
+
+                <div class="c-badges">
+                  <span class="badge" :class="r.modelMatched.length > 0 ? 'is-green' : 'is-dim'">
+                    {{ r.modelMatched.length > 0 ? `模型中${r.modelMatched.length}注` : '模型未中' }}
+                  </span>
+                  <small class="muted">{{ expandedPeriod === r.period ? '收起' : `看${r.model.totalCombos}注` }}</small>
+                </div>
+              </button>
+
+              <div v-if="expandedPeriod === r.period" class="h-detail mono">
+                <div class="d-codes">
+                  <span
+                    v-for="l in r.model.lines"
+                    :key="l.code5"
+                    class="d-chip"
+                    :class="[`is-t${l.tier}`, { 'is-exact': r.modelMatched.some((m) => m.code5 === l.code5) }]"
+                  >
+                    {{ l.code5 }}
                   </span>
                 </div>
-                <div class="muted">
-                  <span>随机：</span>
-                  <span v-for="(arr, p) in r.randomPicks" :key="'r' + p" class="p-seg">
-                    {{ FIVE_POSITIONS[p] }}{{ r.model.mask[p] ? arr.join('') : 'X' }}
-                  </span>
-                </div>
-              </div>
-
-              <div class="c-badges">
-                <span class="badge" :class="r.modelHit ? 'is-green' : 'is-dim'">
-                  {{ r.modelHit ? '模型中' : '模型未中' }}
-                </span>
-                <span class="badge" :class="r.randomHit ? 'is-cyan' : 'is-dim'">
-                  {{ r.randomHit ? '随机中' : '随机未中' }}
-                </span>
               </div>
             </div>
           </div>
@@ -232,7 +227,7 @@ const stats = computed(() => {
   padding: 2px;
 }
 .seg-btn {
-  padding: 5px 10px;
+  padding: 5px 9px;
   font-size: 12px;
   border-radius: 4px;
   color: var(--text-secondary);
@@ -285,14 +280,19 @@ const stats = computed(() => {
   background: var(--bg);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  padding: 10px 12px;
-  display: grid;
-  grid-template-columns: 105px 155px 1fr 130px;
-  align-items: center;
-  gap: 10px;
+  overflow: hidden;
 }
 .h-row.is-hit {
   border-color: color-mix(in srgb, var(--success) 55%, var(--border-subtle));
+}
+.h-summary {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: 105px 155px 1fr 120px;
+  align-items: center;
+  gap: 10px;
 }
 .c-period {
   display: flex;
@@ -312,23 +312,14 @@ const stats = computed(() => {
   justify-content: center;
   font-size: 13px;
   font-weight: 700;
-  background: var(--inset);
-  color: var(--text);
+  background: var(--accent);
+  color: #111;
 }
-.ball.is-hit {
-  background: var(--success);
-  color: #08150c;
-}
-.ball.is-off {
-  opacity: 0.35;
-}
-.c-picks {
+.c-focus {
+  color: var(--text-secondary);
   display: flex;
   flex-direction: column;
-  gap: 3px;
-}
-.p-seg {
-  margin-right: 8px;
+  gap: 2px;
 }
 .c-badges {
   display: flex;
@@ -346,13 +337,44 @@ const stats = computed(() => {
   background: color-mix(in srgb, var(--success) 18%, transparent);
   color: var(--success);
 }
-.badge.is-cyan {
-  background: color-mix(in srgb, var(--info) 18%, transparent);
-  color: var(--info);
-}
 .badge.is-dim {
   background: var(--inset);
   color: var(--text-muted);
+}
+.h-detail {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+}
+.d-codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.d-chip {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.d-chip.is-t2 {
+  color: var(--success);
+}
+.d-chip.is-t3 {
+  color: var(--accent);
+}
+.d-chip.is-t4 {
+  color: var(--info);
+}
+.d-chip.is-t5 {
+  color: #bc8cff;
+}
+.d-chip.is-exact {
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 24%, transparent);
+  color: var(--success);
+  font-weight: 700;
 }
 .error-bar {
   display: flex;
@@ -380,6 +402,9 @@ const stats = computed(() => {
 .gold {
   color: var(--accent);
 }
+.green {
+  color: var(--success);
+}
 .cyan {
   color: var(--info);
 }
@@ -387,10 +412,10 @@ const stats = computed(() => {
   .kpi-row {
     grid-template-columns: 1fr;
   }
-  .h-row {
+  .h-summary {
     grid-template-columns: 1fr 1fr;
   }
-  .c-picks {
+  .c-focus {
     grid-column: 1 / -1;
   }
 }
