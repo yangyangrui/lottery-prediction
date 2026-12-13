@@ -28,6 +28,8 @@ export interface SideStats {
 
 export interface DaySim {
   dayIndex: number
+  /** 星期标签，如 周一 / 周二 / ... / 周日 */
+  weekdayLabel: string
   period: string
   day: string
   actual5Str: string
@@ -48,6 +50,8 @@ export interface DaySim {
 export interface WeekSim {
   weekIndex: number
   label: string
+  /** 该自然周日期范围，如 12/07~12/13 */
+  dateRange: string
   startPeriod: string
   endPeriod: string
   cost: number
@@ -132,15 +136,58 @@ function computeSideStats(
   }
 }
 
-/** 每期都打、平投 1 倍、不止盈的混合打法 7 天周期对比回测 */
+const WEEKDAY_CN = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const
+
+function parseDayInfo(dayStr: string): { weekKey: string; dateRange: string; monToSunIndex: number } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dayStr.trim())
+  if (!m) return null
+  const year = Number(m[1])
+  const month = Number(m[2])
+  const day = Number(m[3])
+  const d = new Date(year, month - 1, day)
+  if (Number.isNaN(d.getTime())) return null
+
+  const monToSunIndex = (d.getDay() + 6) % 7 // 0=周一 .. 6=周日
+  const mon = new Date(year, month - 1, day - monToSunIndex)
+  const sun = new Date(year, month - 1, day - monToSunIndex + 6)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const weekKey = `${mon.getFullYear()}-${pad(mon.getMonth() + 1)}-${pad(mon.getDate())}`
+  const dateRange = `${pad(mon.getMonth() + 1)}/${pad(mon.getDate())}~${pad(sun.getMonth() + 1)}/${pad(sun.getDate())}`
+  return { weekKey, dateRange, monToSunIndex }
+}
+
+/** 每期都打、平投 1 倍、不止盈的混合打法自然周（周一到周日）对比回测 */
 export function runFlatWeeklySim(
   rowsChrono: BacktestRow[],
-  opts: { unitPrice: number; odds: OddsTable; bankroll: number },
+  opts: { unitPrice: number; odds: OddsTable; bankroll: number; maxWeeks?: number },
 ): FlatSimReport | null {
-  const aligned = rowsChrono.slice(rowsChrono.length % 7)
-  if (aligned.length === 0) return null
+  if (rowsChrono.length === 0) return null
 
-  const first = aligned[0].model
+  // 按自然周（周一到周日）分组
+  const groupOrder: string[] = []
+  const groups = new Map<string, { dateRange: string; rows: Array<{ row: BacktestRow; monToSunIndex: number }> }>()
+
+  rowsChrono.forEach((row, idx) => {
+    const info = parseDayInfo(row.day)
+    const key = info ? info.weekKey : `chunk-${Math.floor(idx / 7)}`
+    const dateRange = info ? info.dateRange : ''
+    const monToSunIndex = info ? info.monToSunIndex : idx % 7
+    let bucket = groups.get(key)
+    if (!bucket) {
+      bucket = { dateRange, rows: [] }
+      groups.set(key, bucket)
+      groupOrder.push(key)
+    }
+    bucket.rows.push({ row, monToSunIndex })
+  })
+
+  // 只取最近 maxWeeks 个自然周
+  const selectedKeys =
+    opts.maxWeeks && opts.maxWeeks > 0 ? groupOrder.slice(-opts.maxWeeks) : groupOrder
+  if (selectedKeys.length === 0) return null
+
+  const firstRow = groups.get(selectedKeys[0])!.rows[0].row
+  const first = firstRow.model
   const combosPerPeriod = first.totalCombos
   const costPerPeriod = round2(
     first.lines.reduce((s, l) => s + (l.mult || 1) * opts.unitPrice, 0),
@@ -166,8 +213,8 @@ export function runFlatWeeklySim(
   let mCum = 0
   let rCum = 0
 
-  for (let w = 0; w < aligned.length / 7; w += 1) {
-    const slice = aligned.slice(w * 7, w * 7 + 7)
+  selectedKeys.forEach((key, wIdx) => {
+    const bucket = groups.get(key)!
     const days: DaySim[] = []
     let wkCost = 0
     let mWkPrize = 0
@@ -175,7 +222,7 @@ export function runFlatWeeklySim(
     let mWkCum = 0
     let rWkCum = 0
 
-    slice.forEach((row, d) => {
+    bucket.rows.forEach(({ row, monToSunIndex }) => {
       const c = round2(row.model.lines.reduce((s, l) => s + (l.mult || 1) * opts.unitPrice, 0))
       let mp = 0
       for (const l of row.modelMatched) {
@@ -205,7 +252,8 @@ export function runFlatWeeklySim(
       curve.push({ period: row.period, model: mCum, random: rCum })
 
       days.push({
-        dayIndex: d + 1,
+        dayIndex: monToSunIndex + 1,
+        weekdayLabel: WEEKDAY_CN[monToSunIndex] ?? `第${monToSunIndex + 1}天`,
         period: row.period,
         day: row.day,
         actual5Str: row.actual5.join(''),
@@ -225,10 +273,11 @@ export function runFlatWeeklySim(
     })
 
     weeks.push({
-      weekIndex: w + 1,
-      label: `第 ${w + 1} 周`,
-      startPeriod: slice[0].period,
-      endPeriod: slice[slice.length - 1].period,
+      weekIndex: wIdx + 1,
+      label: `第 ${wIdx + 1} 周`,
+      dateRange: bucket.dateRange,
+      startPeriod: bucket.rows[0].row.period,
+      endPeriod: bucket.rows[bucket.rows.length - 1].row.period,
       cost: wkCost,
       modelPrize: mWkPrize,
       randomPrize: rWkPrize,
@@ -238,10 +287,10 @@ export function runFlatWeeklySim(
       randomWinDays: days.filter((x) => x.randomHit).length,
       days,
     })
-  }
+  })
 
   return {
-    totalPeriods: aligned.length,
+    totalPeriods: periods.length,
     totalWeeks: weeks.length,
     combosPerPeriod,
     costPerPeriod,

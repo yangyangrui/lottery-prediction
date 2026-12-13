@@ -347,9 +347,9 @@ function pct(r: number, sign = false) {
             </div>
           </section>
 
-          <!-- 逐周 7 天明细 + 点击某天展开当期混合号码 -->
+          <!-- 逐周（周一~周日）明细 + 点击某天展开当期混合号码 -->
           <section class="card">
-            <h3 class="tbl-h3">逐周（7期）明细（点击任意一天查看当期动态打法与全部号码）</h3>
+            <h3 class="tbl-h3">逐周明细（按自然周周一~周日结算，点击任意一天查看当期号码）</h3>
             <div class="week-list">
               <div
                 v-for="wk in simReport.weeksNewestFirst"
@@ -359,8 +359,8 @@ function pct(r: number, sign = false) {
               >
                 <button type="button" class="week-summary" @click="toggleWeek(wk.weekIndex)">
                   <div class="wk-col">
-                    <strong class="mono">{{ wk.label }}</strong>
-                    <small class="muted">{{ wk.startPeriod }} ~ {{ wk.endPeriod }}</small>
+                    <strong class="mono">{{ wk.label }} <span v-if="wk.dateRange" class="wk-date">{{ wk.dateRange }}</span></strong>
+                    <small class="muted">{{ wk.startPeriod }} ~ {{ wk.endPeriod }}（{{ wk.days.length }}期）</small>
                   </div>
                   <div class="wk-mid mono">
                     <span>周投入 {{ money(wk.cost) }}</span>
@@ -379,7 +379,7 @@ function pct(r: number, sign = false) {
                   <table class="day-table mono">
                     <thead>
                       <tr>
-                        <th>周进度</th>
+                        <th>星期</th>
                         <th>期号</th>
                         <th>开奖号</th>
                         <th>当期动态定位</th>
@@ -397,7 +397,7 @@ function pct(r: number, sign = false) {
                           :class="{ 'is-hit': d.modelHit, 'is-rand-hit': !d.modelHit && d.randomHit }"
                           @click="toggleDayCodes(d.period)"
                         >
-                          <td>第{{ d.dayIndex }}天</td>
+                          <td>{{ d.weekdayLabel }}</td>
                           <td>{{ d.period }}</td>
                           <td class="gold">{{ d.actual5Str }}</td>
                           <td class="focus-td">{{ d.focusSummary }}</td>
@@ -892,6 +892,12 @@ function pct(r: number, sign = false) {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.wk-date {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  margin-left: 4px;
 }
 .wk-right {
   align-items: flex-end;

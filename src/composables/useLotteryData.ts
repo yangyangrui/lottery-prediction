@@ -228,7 +228,8 @@ const backtestRows = computed(() => {
   const chrono = chronological.value
   const len = chrono.length
   const rows = []
-  const from = Math.max(len - evalWeeks.value * 7, len - MAX_EVAL)
+  // 多取 6 期作为缓冲，确保最老那个自然周从周一开始完整对齐
+  const from = Math.max(len - evalWeeks.value * 7 - 6, len - MAX_EVAL)
   for (let t = from; t < len; t += 1) {
     const det = detailsByT.value.get(t)
     if (!det) continue
@@ -258,6 +259,7 @@ const simReport = computed(() =>
     unitPrice: unitPrice.value,
     odds: odds.value,
     bankroll: bankroll.value,
+    maxWeeks: evalWeeks.value,
   }),
 )
 
