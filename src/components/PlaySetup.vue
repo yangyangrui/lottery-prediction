@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
 import { useLotteryData } from '@/composables/useLotteryData'
 import { ALL_TIERS, TIER_NAMES, type FactorSwitches, type Tier } from '@/utils/fourDigitEngine'
@@ -19,8 +19,19 @@ const {
   setLuck,
   reroll,
   setSeed,
+  persistNow,
   resetDefaults,
 } = useLotteryData()
+
+const saveTip = ref('')
+
+function saveCurrentSetup() {
+  const ok = persistNow()
+  saveTip.value = ok ? '已保存当前打法（刷新不会重置）' : '保存失败（浏览器限制存储）'
+  window.setTimeout(() => {
+    if (saveTip.value) saveTip.value = ''
+  }, 2400)
+}
 
 const seedModel = computed({
   get: () => seed.value,
@@ -115,7 +126,11 @@ function onCountInput(tier: Tier, event: Event) {
           核心{{ n }}码
         </button>
       </div>
-      <button type="button" class="reset-btn" @click="resetDefaults">↺ 重置默认</button>
+      <div class="right-actions">
+        <span v-if="saveTip" class="save-tip">{{ saveTip }}</span>
+        <button type="button" class="save-btn" @click="saveCurrentSetup">💾 保存当前打法</button>
+        <button type="button" class="reset-btn" @click="resetDefaults">↺ 重置默认</button>
+      </div>
     </div>
 
     <!-- 规律/统计因子 -->
@@ -275,8 +290,27 @@ function onCountInput(tier: Tier, event: Event) {
   color: var(--accent);
   font-weight: 700;
 }
-.reset-btn {
+.right-actions {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.save-tip {
+  font-size: 11px;
+  color: var(--success);
+}
+.save-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--success) 55%, transparent);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--success);
+}
+.reset-btn {
   padding: 5px 10px;
   border-radius: 6px;
   font-size: 12px;

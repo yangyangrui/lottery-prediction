@@ -9,8 +9,21 @@ import SimulatorView from '@/components/SimulatorView.vue'
 
 type BoardTab = 'forecast' | 'sim' | 'history' | 'analytics' | 'draw'
 
-const tab = ref<BoardTab>('forecast')
-const drawOpened = ref(false)
+const TAB_STORAGE_KEY = 'plw_active_tab_v1'
+function loadInitialTab(): BoardTab {
+  try {
+    const saved = localStorage.getItem(TAB_STORAGE_KEY)
+    if (saved === 'forecast' || saved === 'sim' || saved === 'history' || saved === 'analytics' || saved === 'draw') {
+      return saved
+    }
+  } catch {
+    // ignore
+  }
+  return 'sim'
+}
+
+const tab = ref<BoardTab>(loadInitialTab())
+const drawOpened = ref(tab.value === 'draw')
 
 const TABS: Array<{ id: BoardTab; label: string }> = [
   { id: 'forecast', label: '选号预测' },
@@ -23,6 +36,11 @@ const TABS: Array<{ id: BoardTab; label: string }> = [
 function openTab(next: BoardTab) {
   if (next === 'draw') drawOpened.value = true
   tab.value = next
+  try {
+    localStorage.setItem(TAB_STORAGE_KEY, next)
+  } catch {
+    // ignore
+  }
 }
 </script>
 

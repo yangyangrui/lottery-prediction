@@ -12,6 +12,7 @@ const {
   errorText,
   evalWeeks,
   maxAvailableWeeks,
+  useFiveDigitCode,
   unitPrice,
   odds,
   bankroll,
@@ -49,6 +50,14 @@ const bankrollModel = computed({
   get: () => bankroll.value,
   set: (v: number) => setBankroll(Number(v) || 2000),
 })
+
+function fmtCode(line: { code4: string; code5: string }) {
+  return useFiveDigitCode.value ? line.code5 : line.code4
+}
+
+function fmtCodeStr(code5: string) {
+  return useFiveDigitCode.value ? code5 : code5.slice(0, 4)
+}
 
 function onOddsChange(t: Tier, event: Event) {
   const val = Number((event.target as HTMLInputElement).value)
@@ -218,14 +227,14 @@ function pct(r: number, sign = false) {
                 <button
                   type="button"
                   class="chip-btn"
-                  @click="copyList(nextPrediction.lines.map((l) => l.code5), `第 ${nextPrediction.targetPeriod} 期 ${nextPrediction.totalCombos} 注`)"
+                  @click="copyList(nextPrediction.lines.map(fmtCode), `第 ${nextPrediction.targetPeriod} 期 ${nextPrediction.totalCombos} 注`)"
                 >
                   一键复制全部 {{ nextPrediction.totalCombos }} 注
                 </button>
               </div>
               <div class="codes-wrap mono">
                 <span v-for="l in nextPrediction.lines" :key="l.code5" class="code-pill" :class="`is-t${l.tier}`">
-                  {{ l.code5 }}
+                  {{ fmtCode(l) }}
                 </span>
               </div>
             </div>
@@ -374,7 +383,7 @@ function pct(r: number, sign = false) {
                               <div class="dc-head">
                                 <span class="gold">模型当期混合所打（{{ d.modelLines.length }}注）：</span>
                                 <span v-if="d.matchedModelCodes5.length > 0" class="green">
-                                  命中 {{ d.matchedModelCodes5.join(' ') }}
+                                  命中 {{ d.matchedModelCodes5.map(fmtCodeStr).join(' ') }}
                                 </span>
                               </div>
                               <div class="codes-wrap mono">
@@ -384,14 +393,14 @@ function pct(r: number, sign = false) {
                                   class="code-pill"
                                   :class="[`is-t${l.tier}`, { 'is-exact': d.matchedModelCodes5.includes(l.code5) }]"
                                 >
-                                  {{ l.code5 }}
+                                  {{ fmtCode(l) }}
                                 </span>
                               </div>
 
                               <div class="dc-head mt-8">
                                 <span class="muted">纯随机对照当期所打（{{ d.randomLines.length }}注）：</span>
                                 <span v-if="d.matchedRandomCodes5.length > 0" class="cyan">
-                                  命中 {{ d.matchedRandomCodes5.join(' ') }}
+                                  命中 {{ d.matchedRandomCodes5.map(fmtCodeStr).join(' ') }}
                                 </span>
                               </div>
                               <div class="codes-wrap mono">
@@ -401,7 +410,7 @@ function pct(r: number, sign = false) {
                                   class="code-pill is-dim"
                                   :class="{ 'is-rand-exact': d.matchedRandomCodes5.includes(l.code5) }"
                                 >
-                                  {{ l.code5 }}
+                                  {{ fmtCode(l) }}
                                 </span>
                               </div>
                             </div>
@@ -460,10 +469,12 @@ function pct(r: number, sign = false) {
                 </div>
               </div>
               <div class="t-body mono">
-                号码：{{ t.lines.map((l) => l.code5).join(' ') }}
+                号码：{{ t.lines.map((l) => (l.pattern[4] !== null ? l.code5 : l.code4)).join(' ') }}
                 <div v-if="t.actual5Str" class="muted">
                   开奖：<b>{{ t.actual5Str }}</b>
-                  <span v-if="t.matchedCodes5.length > 0" class="green"> · 命中 {{ t.matchedCodes5.join(' ') }}</span>
+                  <span v-if="t.matchedCodes5.length > 0" class="green">
+                    · 命中 {{ t.matchedCodes5.map(fmtCodeStr).join(' ') }}
+                  </span>
                 </div>
               </div>
               <div class="t-foot mono">

@@ -68,12 +68,12 @@ const codesPerPos = shallowRef(
     : 4,
 )
 const luck = shallowRef(
-  typeof saved.luck === 'number' && saved.luck >= 0 && saved.luck <= 1 ? saved.luck : 0.45,
+  typeof saved.luck === 'number' && saved.luck >= 0 && saved.luck <= 1 ? saved.luck : 1,
 )
 const seed = shallowRef(
   typeof saved.seed === 'number' && Number.isFinite(saved.seed) && saved.seed >= 1
     ? Math.trunc(saved.seed)
-    : 1,
+    : 2,
 )
 const factors = shallowRef<FactorSwitches>(
   saved.factors ? { ...DEFAULT_FACTORS, ...saved.factors } : { ...DEFAULT_FACTORS },
@@ -81,10 +81,10 @@ const factors = shallowRef<FactorSwitches>(
 const evalWeeks = shallowRef(
   typeof saved.evalWeeks === 'number' && saved.evalWeeks >= 1 && saved.evalWeeks <= 35
     ? Math.trunc(saved.evalWeeks)
-    : 8,
+    : 1,
 )
 const unitPrice = shallowRef(
-  typeof saved.unitPrice === 'number' && saved.unitPrice > 0 ? saved.unitPrice : 2,
+  typeof saved.unitPrice === 'number' && saved.unitPrice > 0 ? saved.unitPrice : 1,
 )
 const DEFAULT_ODDS: OddsTable = { 2: 95, 3: 950, 4: 9500, 5: 50000 }
 const odds = shallowRef<OddsTable>(saved.odds ? { ...DEFAULT_ODDS, ...saved.odds } : { ...DEFAULT_ODDS })
@@ -92,25 +92,30 @@ const bankroll = shallowRef(
   typeof saved.bankroll === 'number' && saved.bankroll > 0 ? saved.bankroll : 2000,
 )
 
+function persistNow() {
+  try {
+    const payload: PersistedSettings = {
+      tiers: tiers.value,
+      codesPerPos: codesPerPos.value,
+      luck: luck.value,
+      seed: seed.value,
+      factors: factors.value,
+      evalWeeks: evalWeeks.value,
+      unitPrice: unitPrice.value,
+      odds: odds.value,
+      bankroll: bankroll.value,
+    }
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload))
+    return true
+  } catch {
+    return false
+  }
+}
+
 watch(
   [tiers, codesPerPos, luck, seed, factors, evalWeeks, unitPrice, odds, bankroll],
   () => {
-    try {
-      const payload: PersistedSettings = {
-        tiers: tiers.value,
-        codesPerPos: codesPerPos.value,
-        luck: luck.value,
-        seed: seed.value,
-        factors: factors.value,
-        evalWeeks: evalWeeks.value,
-        unitPrice: unitPrice.value,
-        odds: odds.value,
-        bankroll: bankroll.value,
-      }
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload))
-    } catch {
-      // ignore storage quota error
-    }
+    persistNow()
   },
   { deep: true },
 )
@@ -278,16 +283,19 @@ function toggleFactor(key: keyof FactorSwitches) {
   factors.value = { ...factors.value, [key]: !factors.value[key] }
 }
 
+const useFiveDigitCode = computed(() => tiers.value[5].enabled && tiers.value[5].count > 0)
+
 function resetDefaults() {
   tiers.value = cloneTiers(DEFAULT_TIERS)
   codesPerPos.value = 4
-  luck.value = 0.45
-  seed.value = 1
+  luck.value = 1
+  seed.value = 2
   factors.value = { ...DEFAULT_FACTORS }
-  evalWeeks.value = 8
-  unitPrice.value = 2
-  odds.value = { 2: 95, 3: 950, 4: 9500, 5: 50000 }
+  evalWeeks.value = 1
+  unitPrice.value = 1
+  odds.value = { ...DEFAULT_ODDS }
   bankroll.value = 2000
+  persistNow()
 }
 
 export function useLotteryData() {
@@ -305,6 +313,7 @@ export function useLotteryData() {
     factors: readonly(factors),
     evalWeeks: readonly(evalWeeks),
     maxAvailableWeeks,
+    useFiveDigitCode,
     unitPrice: readonly(unitPrice),
     odds: readonly(odds),
     bankroll: readonly(bankroll),
@@ -316,6 +325,7 @@ export function useLotteryData() {
     setTierCount,
     applyPreset,
     toggleFactor,
+    persistNow,
     resetDefaults,
     setCodesPerPos: (n: number) => {
       if (n >= 3 && n <= 5) codesPerPos.value = n

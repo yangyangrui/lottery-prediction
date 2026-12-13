@@ -14,6 +14,7 @@ const {
   loading,
   errorText,
   tiers,
+  useFiveDigitCode,
   unitPrice,
   odds,
   nextDetails,
@@ -37,10 +38,14 @@ const theoryExpected = computed(() => {
   return Number((ret - cost.value).toFixed(2))
 })
 
+function fmtCode(line: { code4: string; code5: string }) {
+  return useFiveDigitCode.value ? line.code5 : line.code4
+}
+
 const copyText = computed(() => {
   if (!nextPrediction.value) return ''
   const sep = copySep.value === 'space' ? ' ' : '\n'
-  return nextPrediction.value.lines.map((l) => l.code5).join(sep)
+  return nextPrediction.value.lines.map(fmtCode).join(sep)
 })
 
 function isCore(pos: number, d: number) {
@@ -63,7 +68,7 @@ async function copyCodes(onlyTier?: Tier) {
   const sep = copySep.value === 'space' ? ' ' : '\n'
   const list = onlyTier ? nextPrediction.value.byTier[onlyTier] : nextPrediction.value.lines
   try {
-    await navigator.clipboard.writeText(list.map((l) => l.code5).join(sep))
+    await navigator.clipboard.writeText(list.map(fmtCode).join(sep))
     flash(`已复制 ${onlyTier ? TIER_NAMES[onlyTier] : '全部'} ${list.length} 注`)
   } catch {
     flash('浏览器不支持自动复制，请手动复制下方文本框')
@@ -204,7 +209,7 @@ function money(v: number, sign = false) {
               </div>
               <div class="code-grid">
                 <div v-for="l in nextPrediction.byTier[t]" :key="l.code5" class="code-chip mono" :class="`is-t${t}`">
-                  <strong>{{ l.code5 }}</strong>
+                  <strong>{{ fmtCode(l) }}</strong>
                   <small>{{ l.posLabel }}</small>
                 </div>
               </div>

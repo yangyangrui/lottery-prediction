@@ -47,10 +47,10 @@ export interface MixedSettings {
 }
 
 export const DEFAULT_TIERS: Record<Tier, TierBudget> = {
-  2: { enabled: true, count: 16 },
-  3: { enabled: true, count: 8 },
-  4: { enabled: true, count: 4 },
-  5: { enabled: false, count: 2 },
+  2: { enabled: true, count: 10 },
+  3: { enabled: true, count: 5 },
+  4: { enabled: true, count: 5 },
+  5: { enabled: false, count: 3 },
 }
 
 export interface DigitInfo {

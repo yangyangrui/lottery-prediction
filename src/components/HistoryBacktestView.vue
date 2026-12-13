@@ -4,7 +4,11 @@ import { computed, ref } from 'vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 
-const { loading, errorText, evalWeeks, maxAvailableWeeks, backtestRows, setEvalWeeks, refresh } = useLotteryData()
+const { loading, errorText, evalWeeks, maxAvailableWeeks, useFiveDigitCode, backtestRows, setEvalWeeks, refresh } = useLotteryData()
+
+function fmtCode(line: { code4: string; code5: string }) {
+  return useFiveDigitCode.value ? line.code5 : line.code4
+}
 
 const onlyHits = ref(false)
 const searchQuery = ref('')
@@ -126,10 +130,10 @@ function toggleExpand(period: string) {
                 <div class="c-focus mono small">
                   <div>当期定位：{{ r.model.focusSummary }}</div>
                   <div v-if="r.modelMatched.length > 0" class="green">
-                    模型中：{{ r.modelMatched.map((l) => l.code5).join(' ') }}
+                    模型中：{{ r.modelMatched.map(fmtCode).join(' ') }}
                   </div>
                   <div v-if="r.randomMatched.length > 0" class="cyan">
-                    随机中：{{ r.randomMatched.map((l) => l.code5).join(' ') }}
+                    随机中：{{ r.randomMatched.map(fmtCode).join(' ') }}
                   </div>
                 </div>
 
@@ -149,7 +153,7 @@ function toggleExpand(period: string) {
                     class="d-chip"
                     :class="[`is-t${l.tier}`, { 'is-exact': r.modelMatched.some((m) => m.code5 === l.code5) }]"
                   >
-                    {{ l.code5 }}
+                    {{ fmtCode(l) }}
                   </span>
                 </div>
               </div>
