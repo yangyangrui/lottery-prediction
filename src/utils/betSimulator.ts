@@ -1,241 +1,298 @@
 import type { PlwRecord } from '@/api/history'
-import type { BacktestItem, BacktestSummary } from '@/utils/fourDigitEngine'
+import {
+  STRATEGY_METAS,
+  type BudgetStrategy,
+  type HistoryEvalRow,
+  type HistoryEvalSummary,
+} from '@/utils/fourDigitEngine'
 
-/** 支持的模拟打码玩法 */
-export type BetPlayType = 'four_duplex' | 'three_duplex' | 'four_direct' | 'pos_dan'
+/** 7天周期倍投节奏（组数始终 <=30 不变，仅调整单组倍数） */
+export type StakePace = 'flat' | 'gentle_step'
 
-export interface PlayPreset {
-  id: BetPlayType
-  name: string
-  shortName: string
-  desc: string
-  defaultUnitPrice: number
-  /** 默认单注中奖奖金（按单注 2 元为基准，实际按 unitPrice / 2 等比例缩放，也可直接自定义） */
-  defaultPrizePer2Yuan: number
-}
-
-export const PLAY_PRESETS: Record<BetPlayType, PlayPreset> = {
-  four_duplex: {
-    id: 'four_duplex',
-    name: '前四位定位复式',
-    shortName: '前四复式',
-    desc: '万、千、百、十位各选若干号，四位全中即中奖',
-    defaultUnitPrice: 2,
-    defaultPrizePer2Yuan: 10000,
+export const STAKE_PACES: Record<
+  StakePace,
+  { id: StakePace; name: string; multipliers: readonly [number, number, number, number, number, number, number]; desc: string }
+> = {
+  flat: {
+    id: 'flat',
+    name: '全程平投（最小成本）',
+    multipliers: [1, 1, 1, 1, 1, 1, 1],
+    desc: '第1~7天全部1倍投入，成本最低、风险极小',
   },
-  three_duplex: {
-    id: 'three_duplex',
-    name: '前三位直选复式（排三）',
-    shortName: '前三复式',
-    desc: '万、千、百位各选若干号，前三位全中即中奖',
-    defaultUnitPrice: 2,
-    defaultPrizePer2Yuan: 1040,
-  },
-  four_direct: {
-    id: 'four_direct',
-    name: '前四位精选直选',
-    shortName: '前四直选',
-    desc: '直接投注具体 4 位数号码，完全一致即中奖',
-    defaultUnitPrice: 2,
-    defaultPrizePer2Yuan: 10000,
-  },
-  pos_dan: {
-    id: 'pos_dan',
-    name: '前四位定位胆',
-    shortName: '定位胆',
-    desc: '万/千/百/十任意一位猜中即按位派奖',
-    defaultUnitPrice: 2,
-    defaultPrizePer2Yuan: 19.6,
+  gentle_step: {
+    id: 'gentle_step',
+    name: '后程温和保盈（1-1-1-1-2-2-2倍）',
+    multipliers: [1, 1, 1, 1, 2, 2, 2],
+    desc: '前4天1倍试探，若未中后3天2倍，确保第5~7天命中排三也能覆盖整周成本并净赚',
   },
 }
 
-/** 单期历史模拟盈亏明细 */
-export interface SimPeriodRow {
+/** 7天周期内单日执行记录 */
+export interface WeekDayStep {
+  dayIndex: number // 1..7
   period: string
   day: string
+  actual3: string
   actual4: string
-  actual5th: number
-  /** 本期模拟打码方案简要文字 */
-  betLabel: string
-  bets: number
+  skippedByTakeProfit: boolean
+  multiplier: number
+  p3Lines: number
+  p4Lines: number
+  totalLines: number
   cost: number
   prize: number
-  /** 本期净盈亏 (prize - cost) */
-  profit: number
-  /** 截至本期的累计净盈亏 */
-  cumProfit: number
-  won: boolean
-  /** 命中位数（用于定位胆或展示） */
-  hitCount: number
+  dayProfit: number
+  weekCumProfit: number
+  hitP3: boolean
+  hitP4: boolean
 }
 
-/** 历史自动模拟盈亏汇总 */
-export interface AutoSimReport {
-  playType: BetPlayType
+/** 单个 7天（一周）周期汇总 */
+export interface WeeklyCycleSummary {
+  weekIndex: number
+  label: string
+  startPeriod: string
+  endPeriod: string
+  activeDays: number
+  stoppedEarlyOnDay: number | null
+  weekCost: number
+  weekPrize: number
+  weekProfit: number
+  profitable: boolean
+  hitP3Count: number
+  hitP4Count: number
+  days: WeekDayStep[]
+}
+
+/** 多周 7天周期模拟总报告 */
+export interface WeeklySimReport {
+  strategy: BudgetStrategy
+  maxLines: number
   unitPrice: number
-  prizePerBet: number
-  totalPeriods: number
-  winPeriods: number
-  winRate: number
-  totalBets: number
+  p3PrizePerUnit: number
+  p4PrizePerUnit: number
+  pace: StakePace
+  stopOnWeekProfit: boolean
+  totalWeeks: number
+  profitableWeeks: number
+  weekWinRate: number
+  avgWeekCost: number
+  minWeekCost: number
   totalCost: number
   totalPrize: number
   netProfit: number
-  /** 投资回报率 (netProfit / totalCost) */
   roi: number
-  maxDrawdown: number
-  maxPeak: number
-  /** 新的在前（表格展示用） */
-  rowsNewestFirst: SimPeriodRow[]
-  /** 旧的在前（资金曲线用） */
-  curvePoints: Array<{ period: string; cumProfit: number; profit: number }>
+  /** 最新的一周在前 */
+  weeksNewestFirst: WeeklyCycleSummary[]
+  /** 按期累计资金曲线（旧 -> 新） */
+  curvePoints: Array<{ period: string; cumProfit: number; dayProfit: number }>
 }
 
-/** 根据单注金额计算默认单注奖金 */
-export function defaultPrizeForUnit(playType: BetPlayType, unitPrice: number): number {
-  const base = PLAY_PRESETS[playType].defaultPrizePer2Yuan
-  return Number(((base * unitPrice) / 2).toFixed(2))
+/** 按单注金额（基准2元）给出排三与前四默认奖金 */
+export function defaultPrizesForUnit(unitPrice: number) {
+  return {
+    p3Prize: Number(((1040 * unitPrice) / 2).toFixed(2)),
+    p4Prize: Number(((10000 * unitPrice) / 2).toFixed(2)),
+  }
 }
 
 /**
- * 基于历史回测结果，按指定玩法、单注金额与单注奖金，模拟过去 N 期连续打码并计算逐期与累计盈亏。
+ * 将历史回测记录按每 7 期（1周）切分，模拟「每期 <=30 组 + 7天周期止盈」实战表现
  */
-export function runAutoSimPnL(
-  summary: BacktestSummary,
-  playType: BetPlayType,
-  unitPrice: number,
-  prizePerBet: number,
-): AutoSimReport {
-  // 按时间升序（旧 -> 新）累计盈亏
-  const chronoItems: BacktestItem[] = [...summary.items].reverse()
+export function runWeeklyCycleSim(
+  evalSummary: HistoryEvalSummary,
+  options: {
+    unitPrice: number
+    p3PrizePerUnit: number
+    p4PrizePerUnit: number
+    pace: StakePace
+    stopOnWeekProfit: boolean
+  },
+): WeeklySimReport {
+  const chronoRows: HistoryEvalRow[] = [...evalSummary.rowsNewestFirst].reverse()
+  const mults = STAKE_PACES[options.pace].multipliers
 
-  let cumProfit = 0
-  let totalBets = 0
+  // 从旧到新每 7 期切分为一周（优先保证最近几周完整对齐）
+  const remainder = chronoRows.length % 7
+  const aligned = remainder === 0 ? chronoRows : chronoRows.slice(remainder)
+
+  const weeksChrono: WeeklyCycleSummary[] = []
+  const curvePoints: Array<{ period: string; cumProfit: number; dayProfit: number }> = []
+  let globalCumProfit = 0
   let totalCost = 0
   let totalPrize = 0
-  let winPeriods = 0
-  let peak = 0
-  let maxDrawdown = 0
 
-  const rowsChrono: SimPeriodRow[] = chronoItems.map((item) => {
-    const d = item.prediction.final.duplex
-    let bets = 0
-    let prize = 0
-    let betLabel = ''
-    let won = false
+  const numWeeks = Math.floor(aligned.length / 7)
+  for (let w = 0; w < numWeeks; w += 1) {
+    const slice = aligned.slice(w * 7, w * 7 + 7)
+    let weekCost = 0
+    let weekPrize = 0
+    let weekCumProfit = 0
+    let stoppedEarlyOnDay: number | null = null
+    let activeDays = 0
+    let hitP3Count = 0
+    let hitP4Count = 0
+    const days: WeekDayStep[] = []
 
-    if (playType === 'four_duplex') {
-      bets = d[0].length * d[1].length * d[2].length * d[3].length
-      won = item.all4DuplexHit
-      prize = won ? prizePerBet : 0
-      betLabel = `万${d[0].join('')} / 千${d[1].join('')} / 百${d[2].join('')} / 十${d[3].join('')}`
-    } else if (playType === 'three_duplex') {
-      bets = d[0].length * d[1].length * d[2].length
-      won = item.stage1DuplexHit
-      prize = won ? prizePerBet : 0
-      betLabel = `万${d[0].join('')} / 千${d[1].join('')} / 百${d[2].join('')}`
-    } else if (playType === 'four_direct') {
-      const combos = item.prediction.final.directCombos
-      bets = combos.length
-      won = item.directAll4Hit
-      prize = won ? prizePerBet : 0
-      betLabel = `精选直选 ${combos.length} 注 (${combos
-        .slice(0, 3)
-        .map((c) => c.code)
-        .join(' ')}…)`
-    } else {
-      // 定位胆：万/千/百/十所选号码总个数即为注数，中几位派几注奖
-      bets = d[0].length + d[1].length + d[2].length + d[3].length
-      prize = item.hitCount * prizePerBet
-      won = prize > bets * unitPrice
-      betLabel = `万${d[0].join('')} 千${d[1].join('')} 百${d[2].join('')} 十${d[3].join('')}`
+    for (let d = 0; d < 7; d += 1) {
+      const row = slice[d]
+      const alreadyStopped = options.stopOnWeekProfit && stoppedEarlyOnDay !== null
+
+      if (alreadyStopped) {
+        days.push({
+          dayIndex: d + 1,
+          period: row.period,
+          day: row.day,
+          actual3: row.actual3,
+          actual4: row.actual4,
+          skippedByTakeProfit: true,
+          multiplier: 0,
+          p3Lines: 0,
+          p4Lines: 0,
+          totalLines: 0,
+          cost: 0,
+          prize: 0,
+          dayProfit: 0,
+          weekCumProfit,
+          hitP3: false,
+          hitP4: false,
+        })
+        curvePoints.push({
+          period: row.period,
+          cumProfit: globalCumProfit,
+          dayProfit: 0,
+        })
+        continue
+      }
+
+      activeDays += 1
+      const m = mults[d]
+      const p3Lines = row.prediction.funnel.p3LineCount
+      const p4Lines = row.prediction.funnel.p4LineCount
+      const totalLines = row.prediction.activeLines.length
+
+      const cost = Number((totalLines * options.unitPrice * m).toFixed(2))
+      let prize = 0
+      if (row.hitP3InActive) {
+        prize += options.p3PrizePerUnit * m
+        hitP3Count += 1
+      }
+      if (row.hitP4InActive) {
+        prize += options.p4PrizePerUnit * m
+        hitP4Count += 1
+      }
+      prize = Number(prize.toFixed(2))
+      const dayProfit = Number((prize - cost).toFixed(2))
+
+      weekCost = Number((weekCost + cost).toFixed(2))
+      weekPrize = Number((weekPrize + prize).toFixed(2))
+      weekCumProfit = Number((weekCumProfit + dayProfit).toFixed(2))
+
+      totalCost = Number((totalCost + cost).toFixed(2))
+      totalPrize = Number((totalPrize + prize).toFixed(2))
+      globalCumProfit = Number((globalCumProfit + dayProfit).toFixed(2))
+
+      if (options.stopOnWeekProfit && weekCumProfit > 0) {
+        stoppedEarlyOnDay = d + 1
+      }
+
+      days.push({
+        dayIndex: d + 1,
+        period: row.period,
+        day: row.day,
+        actual3: row.actual3,
+        actual4: row.actual4,
+        skippedByTakeProfit: false,
+        multiplier: m,
+        p3Lines,
+        p4Lines,
+        totalLines,
+        cost,
+        prize,
+        dayProfit,
+        weekCumProfit,
+        hitP3: row.hitP3InActive,
+        hitP4: row.hitP4InActive,
+      })
+
+      curvePoints.push({
+        period: row.period,
+        cumProfit: globalCumProfit,
+        dayProfit,
+      })
     }
 
-    const cost = Number((bets * unitPrice).toFixed(2))
-    const roundedPrize = Number(prize.toFixed(2))
-    const profit = Number((roundedPrize - cost).toFixed(2))
+    weeksChrono.push({
+      weekIndex: w + 1,
+      label: `第 ${w + 1} 周`,
+      startPeriod: slice[0].period,
+      endPeriod: slice[6].period,
+      activeDays,
+      stoppedEarlyOnDay,
+      weekCost,
+      weekPrize,
+      weekProfit: weekCumProfit,
+      profitable: weekCumProfit > 0,
+      hitP3Count,
+      hitP4Count,
+      days,
+    })
+  }
 
-    cumProfit = Number((cumProfit + profit).toFixed(2))
-    totalBets += bets
-    totalCost = Number((totalCost + cost).toFixed(2))
-    totalPrize = Number((totalPrize + roundedPrize).toFixed(2))
-    if (roundedPrize > 0 && (playType !== 'pos_dan' || profit > 0)) {
-      winPeriods += 1
-    }
-
-    if (cumProfit > peak) peak = cumProfit
-    const dd = peak - cumProfit
-    if (dd > maxDrawdown) maxDrawdown = dd
-
-    return {
-      period: item.period,
-      day: item.day,
-      actual4: item.actual4.join(''),
-      actual5th: item.actual5th,
-      betLabel,
-      bets,
-      cost,
-      prize: roundedPrize,
-      profit,
-      cumProfit,
-      won: playType === 'pos_dan' ? profit > 0 : roundedPrize > 0,
-      hitCount: item.hitCount,
-    }
-  })
-
+  const profitableWeeks = weeksChrono.filter((w) => w.profitable).length
+  const totalWeeks = weeksChrono.length
   const netProfit = Number((totalPrize - totalCost).toFixed(2))
-  const totalPeriods = rowsChrono.length
+  const weekCosts = weeksChrono.map((w) => w.weekCost)
 
   return {
-    playType,
-    unitPrice,
-    prizePerBet,
-    totalPeriods,
-    winPeriods,
-    winRate: totalPeriods > 0 ? winPeriods / totalPeriods : 0,
-    totalBets,
+    strategy: evalSummary.strategy,
+    maxLines: evalSummary.maxLines,
+    unitPrice: options.unitPrice,
+    p3PrizePerUnit: options.p3PrizePerUnit,
+    p4PrizePerUnit: options.p4PrizePerUnit,
+    pace: options.pace,
+    stopOnWeekProfit: options.stopOnWeekProfit,
+    totalWeeks,
+    profitableWeeks,
+    weekWinRate: totalWeeks > 0 ? profitableWeeks / totalWeeks : 0,
+    avgWeekCost: totalWeeks > 0 ? Number((totalCost / totalWeeks).toFixed(2)) : 0,
+    minWeekCost: weekCosts.length > 0 ? Math.min(...weekCosts) : 0,
     totalCost,
     totalPrize,
     netProfit,
     roi: totalCost > 0 ? netProfit / totalCost : 0,
-    maxDrawdown: Number(maxDrawdown.toFixed(2)),
-    maxPeak: Number(peak.toFixed(2)),
-    rowsNewestFirst: [...rowsChrono].reverse(),
-    curvePoints: rowsChrono.map((r) => ({
-      period: r.period,
-      cumProfit: r.cumProfit,
-      profit: r.profit,
-    })),
+    weeksNewestFirst: [...weeksChrono].reverse(),
+    curvePoints,
   }
 }
 
-/** 用户手动提交的模拟打码单 */
+/** 用户手动记入的 <=30 组实战模拟单 */
 export interface UserSimTicket {
   id: string
   createdAt: string
   targetPeriod: string
-  playType: BetPlayType
-  /** 复式/定位胆选号 [万, 千, 百, 十] */
-  positions?: [number[], number[], number[], number[]]
-  /** 直选号码列表（如 ["1234", "5678"]） */
-  directCodes?: string[]
-  bets: number
+  strategyName: string
+  /** 前三位直选号码列表（3位） */
+  p3Codes: string[]
+  /** 前四位直选号码列表（4位） */
+  p4Codes: string[]
+  totalLines: number
   unitPrice: number
-  prizePerBet: number
+  p3Prize: number
+  p4Prize: number
   cost: number
-  note: string
 }
 
-/** 核对后的模拟打码单状态 */
 export interface SettledSimTicket extends UserSimTicket {
   status: 'pending' | 'won' | 'lost'
+  actual3?: string
   actual4?: string
-  hitCount?: number
+  hitP3: boolean
+  hitP4: boolean
   prize: number
   profit: number
 }
 
-/** 根据最新开奖记录自动核对用户的模拟打码单 */
 export function settleUserTicket(
   ticket: UserSimTicket,
   recordByPeriod: Map<string, PlwRecord>,
@@ -245,47 +302,33 @@ export function settleUserTicket(
     return {
       ...ticket,
       status: 'pending',
+      hitP3: false,
+      hitP4: false,
       prize: 0,
       profit: 0,
     }
   }
 
-  const a = [rec.digits[0], rec.digits[1], rec.digits[2], rec.digits[3]] as const
-  const actual4 = a.join('')
-  let prize = 0
-  let hitCount = 0
+  const [w, q, b, s] = rec.digits
+  const actual3 = `${w}${q}${b}`
+  const actual4 = `${w}${q}${b}${s}`
 
-  if (ticket.playType === 'four_direct' && ticket.directCodes) {
-    const matched = ticket.directCodes.filter((c) => c === actual4).length
-    hitCount = matched > 0 ? 4 : 0
-    prize = matched * ticket.prizePerBet
-  } else if (ticket.positions) {
-    const p = ticket.positions
-    const h0 = p[0].includes(a[0])
-    const h1 = p[1].includes(a[1])
-    const h2 = p[2].includes(a[2])
-    const h3 = p[3].includes(a[3])
-    hitCount = (h0 ? 1 : 0) + (h1 ? 1 : 0) + (h2 ? 1 : 0) + (h3 ? 1 : 0)
+  const p3Matched = (ticket.p3Codes ?? []).filter((c) => c === actual3).length
+  const p4Matched = (ticket.p4Codes ?? []).filter((c) => c === actual4).length
 
-    if (ticket.playType === 'four_duplex') {
-      prize = h0 && h1 && h2 && h3 ? ticket.prizePerBet : 0
-    } else if (ticket.playType === 'three_duplex') {
-      prize = h0 && h1 && h2 ? ticket.prizePerBet : 0
-    } else if (ticket.playType === 'pos_dan') {
-      prize = hitCount * ticket.prizePerBet
-    }
-  }
-
-  const roundedPrize = Number(prize.toFixed(2))
-  const profit = Number((roundedPrize - ticket.cost).toFixed(2))
-  const won = ticket.playType === 'pos_dan' ? profit > 0 : roundedPrize > 0
+  const prize = Number((p3Matched * ticket.p3Prize + p4Matched * ticket.p4Prize).toFixed(2))
+  const profit = Number((prize - ticket.cost).toFixed(2))
 
   return {
     ...ticket,
-    status: won ? 'won' : 'lost',
+    status: prize > 0 ? 'won' : 'lost',
+    actual3,
     actual4,
-    hitCount,
-    prize: roundedPrize,
+    hitP3: p3Matched > 0,
+    hitP4: p4Matched > 0,
+    prize,
     profit,
   }
 }
+
+export { STRATEGY_METAS }

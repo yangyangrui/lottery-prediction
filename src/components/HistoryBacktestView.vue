@@ -2,346 +2,223 @@
 import { computed, ref } from 'vue'
 
 import { useLotteryData } from '@/composables/useLotteryData'
+import { STRATEGY_METAS, type BudgetStrategy } from '@/utils/fourDigitEngine'
 
 const {
   loading,
   errorText,
-  topK,
-  backtestSpan,
-  backtestSummary,
-  setTopK,
-  setBacktestSpan,
+  maxLines,
+  strategy,
+  evalWeeks,
+  historyEval,
+  setMaxLines,
+  setStrategy,
+  setEvalWeeks,
   refresh,
 } = useLotteryData()
 
-type FilterMode = 'all' | 'all4' | 'stage1' | 'hit3plus'
-
-const filterMode = ref<FilterMode>('all')
+const filterOnlyHits = ref(false)
 const searchQuery = ref('')
 const expandedPeriod = ref<string | null>(null)
 
-const filteredItems = computed(() => {
-  const items = backtestSummary.value?.items ?? []
+const filteredRows = computed(() => {
+  const rows = historyEval.value?.rowsNewestFirst ?? []
   const q = searchQuery.value.trim()
-  return items.filter((item) => {
-    if (q && !item.period.includes(q) && !item.day.includes(q)) return false
-    if (filterMode.value === 'all4') return item.all4DuplexHit
-    if (filterMode.value === 'stage1') return item.stage1DuplexHit
-    if (filterMode.value === 'hit3plus') return item.hitCount >= 3
+  return rows.filter((r) => {
+    if (q && !r.period.includes(q) && !r.day.includes(q)) return false
+    if (filterOnlyHits.value) return r.hitP3InActive || r.hitP4InActive || r.hitP3Pool || r.hitP4Pool
     return true
   })
-})
-
-/** 按时间升序（旧 -> 新）用于 SVG 命中趋势图 */
-const chartSeries = computed(() => {
-  const items = backtestSummary.value?.items ?? []
-  return [...items].reverse()
 })
 
 function toggleExpand(period: string) {
   expandedPeriod.value = expandedPeriod.value === period ? null : period
 }
 
-function pct(rate: number): string {
-  return `${(rate * 100).toFixed(1)}%`
+function pct(v: number): string {
+  return `${(v * 100).toFixed(1)}%`
 }
 </script>
 
 <template>
   <div class="page-scroll">
     <div class="page-inner">
-      <!-- 顶部控制栏 -->
-      <section class="panel-card toolbar-card">
+      <section class="card top-bar">
         <div>
-          <h2>往期预测对比</h2>
-          <p class="sub-desc">
-            还原每一期开奖前系统给出的推算号码，并与实际开奖前四位逐位核对；点击任意一期可查看当时两步推算明细。
-          </p>
+          <h2>往期 ≤30 组缩水命中对比</h2>
+          <p class="sub-desc">逐期检验「七维容错缩水 + 旋转覆盖分散」在严格 ≤30 组限制下的杀号准确率与命中记录。</p>
         </div>
 
-        <div class="toolbar-controls">
-          <div class="segmented">
+        <div class="controls">
+          <div class="seg">
             <button
-              v-for="span in [20, 30, 50]"
-              :key="span"
-              type="button"
-              class="seg-btn"
-              :class="{ 'is-on': backtestSpan === span }"
-              @click="setBacktestSpan(span)"
-            >
-              近 {{ span }} 期
-            </button>
-          </div>
-          <div class="segmented">
-            <button
-              v-for="k in [3, 4, 5]"
+              v-for="k in ['hybrid_weekly', 'p3_wheel', 'p4_sniper'] as BudgetStrategy[]"
               :key="k"
               type="button"
               class="seg-btn"
-              :class="{ 'is-on': topK === k }"
-              @click="setTopK(k)"
+              :class="{ 'is-on': strategy === k }"
+              @click="setStrategy(k)"
             >
-              {{ k }}码
+              {{ STRATEGY_METAS[k].name.split('（')[0] }}
+            </button>
+          </div>
+          <div class="seg">
+            <button
+              v-for="n in [15, 20, 25, 30]"
+              :key="n"
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-on': maxLines === n }"
+              @click="setMaxLines(n)"
+            >
+              {{ n }}组
+            </button>
+          </div>
+          <div class="seg">
+            <button
+              v-for="w in [8, 12, 20]"
+              :key="w"
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-on': evalWeeks === w }"
+              @click="setEvalWeeks(w)"
+            >
+              {{ w * 7 }}期
             </button>
           </div>
         </div>
       </section>
 
-      <div v-if="errorText" class="status-banner">
+      <div v-if="errorText" class="error-bar">
         <span>{{ errorText }}</span>
         <button type="button" class="chip-btn" @click="refresh">重试</button>
       </div>
 
-      <div v-if="loading && !backtestSummary" class="loading-box">正在计算往期滚动回测…</div>
+      <div v-if="loading && !historyEval" class="loading-box">正在回测往期 ≤30 组缩水命中情况…</div>
 
-      <template v-if="backtestSummary">
-        <!-- KPI 统计卡片 -->
+      <template v-if="historyEval">
         <section class="kpi-grid">
           <div class="kpi-card">
-            <span class="kpi-label">前四位定位全中</span>
-            <strong class="kpi-val is-green mono">
-              {{ backtestSummary.all4DuplexHitCount }} / {{ backtestSummary.total }}
+            <span class="kpi-lbl">出单直接命中期数</span>
+            <strong class="kpi-val mono is-green">
+              {{ historyEval.anyWinCount }} / {{ historyEval.total }} 期
             </strong>
-            <span class="kpi-sub">命中率 {{ pct(backtestSummary.all4DuplexHitRate) }}</span>
+            <span class="kpi-sub">排三中 {{ historyEval.p3ActiveHits }} 次 · 前四中 {{ historyEval.p4ActiveHits }} 次</span>
           </div>
+
           <div class="kpi-card">
-            <span class="kpi-label">前三位（排三）全中</span>
-            <strong class="kpi-val is-gold mono">
-              {{ backtestSummary.stage1DuplexHitCount }} / {{ backtestSummary.total }}
-            </strong>
-            <span class="kpi-sub">命中率 {{ pct(backtestSummary.stage1DuplexHitRate) }}</span>
+            <span class="kpi-lbl">排三缩水池({{ historyEval.maxLines }}组)命中</span>
+            <strong class="kpi-val mono is-gold">{{ historyEval.p3PoolHits }} 次</strong>
+            <span class="kpi-sub">对比随机 {{ historyEval.maxLines }} 组期望 {{ ((historyEval.total * historyEval.maxLines) / 1000).toFixed(1) }} 次</span>
           </div>
+
           <div class="kpi-card">
-            <span class="kpi-label">期均命中位数</span>
-            <strong class="kpi-val is-cyan mono">{{ backtestSummary.avgHitCount.toFixed(2) }} / 4</strong>
-            <span class="kpi-sub">每位 {{ backtestSummary.topK }} 码（随机均值 {{ (backtestSummary.topK * 0.4).toFixed(2) }}）</span>
+            <span class="kpi-lbl">前四缩水池({{ historyEval.maxLines }}组)命中</span>
+            <strong class="kpi-val mono is-cyan">{{ historyEval.p4PoolHits }} 次</strong>
+            <span class="kpi-sub">每期仅用 {{ historyEval.maxLines }} / 10000 组</span>
           </div>
+
           <div class="kpi-card">
-            <span class="kpi-label">分位命中率（万/千/百/十）</span>
-            <div class="pos-rates mono">
-              <span>万 {{ pct(backtestSummary.posHitRates[0]) }}</span>
-              <span>千 {{ pct(backtestSummary.posHitRates[1]) }}</span>
-              <span>百 {{ pct(backtestSummary.posHitRates[2]) }}</span>
-              <span class="cyan">十 {{ pct(backtestSummary.posHitRates[3]) }}</span>
+            <span class="kpi-lbl">分位杀2码准确率</span>
+            <div class="kill-grid mono">
+              <span>万 {{ pct(historyEval.killAccuracy[0]) }}</span>
+              <span>千 {{ pct(historyEval.killAccuracy[1]) }}</span>
+              <span>百 {{ pct(historyEval.killAccuracy[2]) }}</span>
+              <span>十 {{ pct(historyEval.killAccuracy[3]) }}</span>
             </div>
-            <span class="kpi-sub">直选Top10命中：前三 {{ backtestSummary.directStage1HitCount }} / 前四 {{ backtestSummary.directAll4HitCount }}</span>
+            <span class="kpi-sub">随机杀2码基准准确率为 80.0%</span>
           </div>
         </section>
 
-        <!-- 每期命中位数可视化柱状图 -->
-        <section class="panel-card">
-          <div class="chart-head">
-            <h3>近期逐期命中位数走势（0–4 位）</h3>
-            <div class="legend">
-              <span><i class="dot is-green" />4位全中</span>
-              <span><i class="dot is-gold" />命中3位</span>
-              <span><i class="dot is-cyan" />命中2位</span>
-              <span><i class="dot is-dim" />0–1位</span>
-            </div>
-          </div>
-
-          <div class="hit-chart-wrap">
-            <svg
-              class="hit-svg"
-              :viewBox="`0 0 ${Math.max(360, chartSeries.length * 22)} 120`"
-              preserveAspectRatio="none"
-            >
-              <line
-                v-for="lv in [1, 2, 3, 4]"
-                :key="lv"
-                x1="0"
-                :y1="100 - lv * 22"
-                :x2="Math.max(360, chartSeries.length * 22)"
-                :y2="100 - lv * 22"
-                stroke="#21262d"
-                stroke-dasharray="3 3"
-              />
-              <g v-for="(item, idx) in chartSeries" :key="item.period">
-                <rect
-                  :x="idx * 22 + 4"
-                  :y="100 - Math.max(0.25, item.hitCount) * 22"
-                  width="14"
-                  :height="Math.max(0.25, item.hitCount) * 22"
-                  rx="3"
-                  :fill="
-                    item.hitCount === 4
-                      ? '#3fb950'
-                      : item.hitCount === 3
-                        ? '#f0a500'
-                        : item.hitCount === 2
-                          ? '#58a6ff'
-                          : '#30363d'
-                  "
-                >
-                  <title>第 {{ item.period }} 期：命中 {{ item.hitCount }}/4 位（实际 {{ item.actual4.join('') }}）</title>
-                </rect>
-                <text
-                  v-if="idx % 5 === 0 || idx === chartSeries.length - 1"
-                  :x="idx * 22 + 11"
-                  y="115"
-                  text-anchor="middle"
-                  fill="#6e7681"
-                  font-size="9"
-                >
-                  {{ item.period.slice(-3) }}
-                </text>
-              </g>
-            </svg>
-          </div>
-        </section>
-
-        <!-- 往期预测查询与筛选列表 -->
-        <section class="panel-card">
-          <div class="list-toolbar">
-            <div class="filter-chips">
+        <section class="card">
+          <div class="filter-bar">
+            <div class="left-chips">
               <button
                 type="button"
                 class="chip-btn"
-                :class="{ 'is-on': filterMode === 'all' }"
-                @click="filterMode = 'all'"
+                :class="{ 'is-on': !filterOnlyHits }"
+                @click="filterOnlyHits = false"
               >
-                全部 ({{ backtestSummary.total }})
+                全部 ({{ historyEval.total }})
               </button>
               <button
                 type="button"
                 class="chip-btn"
-                :class="{ 'is-on': filterMode === 'all4' }"
-                @click="filterMode = 'all4'"
+                :class="{ 'is-on': filterOnlyHits }"
+                @click="filterOnlyHits = true"
               >
-                前四全中 ({{ backtestSummary.all4DuplexHitCount }})
-              </button>
-              <button
-                type="button"
-                class="chip-btn"
-                :class="{ 'is-on': filterMode === 'stage1' }"
-                @click="filterMode = 'stage1'"
-              >
-                前三全中 ({{ backtestSummary.stage1DuplexHitCount }})
-              </button>
-              <button
-                type="button"
-                class="chip-btn"
-                :class="{ 'is-on': filterMode === 'hit3plus' }"
-                @click="filterMode = 'hit3plus'"
-              >
-                命中≥3位
+                仅看命中期次
               </button>
             </div>
 
             <input
               v-model="searchQuery"
               type="search"
-              class="field-input search-input"
-              placeholder="搜期号或日期，如 26300"
+              class="field-input search-in"
+              placeholder="搜期号或日期"
             />
           </div>
 
-          <div v-if="filteredItems.length === 0" class="empty-tip">当前筛选条件下没有匹配期号</div>
-
-          <div class="history-list">
-            <article
-              v-for="item in filteredItems"
-              :key="item.period"
-              class="history-row"
-              :class="{ 'is-all4': item.all4DuplexHit }"
+          <div class="row-list">
+            <div
+              v-for="r in filteredRows"
+              :key="r.period"
+              class="h-row"
+              :class="{ 'is-hit': r.hitP3InActive || r.hitP4InActive }"
             >
-              <button type="button" class="history-summary" @click="toggleExpand(item.period)">
-                <div class="col-period">
-                  <strong class="mono">{{ item.period }}</strong>
-                  <small class="muted">{{ item.day }}</small>
+              <button type="button" class="h-summary" @click="toggleExpand(r.period)">
+                <div class="c-period">
+                  <strong class="mono">{{ r.period }}</strong>
+                  <small class="muted">{{ r.day }}</small>
                 </div>
 
-                <div class="col-actual">
-                  <span class="col-tag">实际前四</span>
-                  <div class="actual-balls">
+                <div class="c-open">
+                  <span class="small muted">实际前四</span>
+                  <div class="balls">
                     <span
-                      v-for="(d, idx) in item.actual4"
+                      v-for="(ch, idx) in r.actual4.split('')"
                       :key="idx"
-                      class="a-ball"
-                      :class="{ 'is-hit': item.posHits[idx] }"
+                      class="b"
+                      :class="{ 'is-core': r.coreHits[idx] }"
                     >
-                      {{ d }}
-                    </span>
-                    <span class="a-ball is-fifth">{{ item.actual5th }}</span>
-                  </div>
-                </div>
-
-                <div class="col-pred">
-                  <span class="col-tag">当时定位胆码</span>
-                  <div class="pred-duplex mono">
-                    <span v-for="(picks, pIdx) in item.prediction.final.duplex" :key="pIdx" class="pred-group">
-                      <em :class="{ 'is-hit-pos': item.posHits[pIdx] }">{{ ['万', '千', '百', '十'][pIdx] }}</em>
-                      {{ picks.join('') }}
+                      {{ ch }}
                     </span>
                   </div>
                 </div>
 
-                <div class="col-result">
-                  <span
-                    class="hit-badge mono"
-                    :class="
-                      item.all4DuplexHit
-                        ? 'is-green'
-                        : item.stage1DuplexHit
-                          ? 'is-gold'
-                          : item.hitCount >= 2
-                            ? 'is-cyan'
-                            : 'is-dim'
-                    "
-                  >
-                    {{ item.hitCount }}/4 位
+                <div class="c-kills mono small">
+                  <span v-for="(ok, idx) in r.killSuccess" :key="idx" :class="ok ? 'ok' : 'bad'">
+                    {{ ['万', '千', '百', '十'][idx] }}杀{{ ok ? '对' : '错' }}
                   </span>
-                  <span class="expand-hint">{{ expandedPeriod === item.period ? '收起' : '详情' }}</span>
+                </div>
+
+                <div class="c-status">
+                  <span v-if="r.hitP4InActive" class="badge is-cyan">中前四直选!</span>
+                  <span v-else-if="r.hitP3InActive" class="badge is-gold">中排三直选!</span>
+                  <span v-else-if="r.hitP3Pool" class="badge is-soft">排三池命中</span>
+                  <span v-else class="badge is-dim">未中</span>
+                  <small class="muted">{{ expandedPeriod === r.period ? '收起' : '看当时30组' }}</small>
                 </div>
               </button>
 
-              <!-- 展开详情：还原该期两阶段推算 -->
-              <div v-if="expandedPeriod === item.period" class="history-detail">
-                <div class="detail-grid">
-                  <div class="detail-box">
-                    <div class="detail-title is-gold">第一阶段：排列三前三位候选</div>
-                    <div class="detail-codes mono">
-                      <span
-                        v-for="c in item.prediction.stage1.topCombos"
-                        :key="c.code"
-                        class="code-chip"
-                        :class="{ 'is-exact': c.code === item.actual4.slice(0, 3).join('') }"
-                      >
-                        {{ c.code }}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div class="detail-box">
-                    <div class="detail-title is-cyan">第二阶段：定第四位（十位）推荐</div>
-                    <div class="detail-codes mono">
-                      <span
-                        v-for="d in item.prediction.stage2.picks"
-                        :key="d"
-                        class="code-chip"
-                        :class="{ 'is-exact': d === item.actual4[3] }"
-                      >
-                        {{ d }}
-                      </span>
-                    </div>
-                  </div>
+              <div v-if="expandedPeriod === r.period" class="h-detail mono">
+                <div class="d-title">
+                  当时系统实际出单（共 {{ r.prediction.activeLines.length }} 组）：
                 </div>
-
-                <div class="detail-box full-w">
-                  <div class="detail-title">最终输出：精选直选前四位 Top 10</div>
-                  <div class="detail-codes mono">
-                    <span
-                      v-for="c in item.prediction.final.directCombos"
-                      :key="c.code"
-                      class="code-chip"
-                      :class="{ 'is-exact': c.code === item.actual4.join('') }"
-                    >
-                      <span class="s1-part">{{ c.stage1Code }}</span><span class="s2-part">{{ c.fourthDigit }}</span>
-                    </span>
-                  </div>
+                <div class="d-codes">
+                  <span
+                    v-for="l in r.prediction.activeLines"
+                    :key="l.kind + '-' + l.code"
+                    class="d-chip"
+                    :class="{
+                      'is-exact': (l.kind === 'p3' && l.code === r.actual3) || (l.kind === 'p4' && l.code === r.actual4),
+                    }"
+                  >
+                    {{ l.code }}
+                  </span>
                 </div>
               </div>
-            </article>
+            </div>
           </div>
         </section>
       </template>
@@ -365,22 +242,22 @@ function pct(rate: number): string {
   padding-bottom: 24px;
 }
 
-.panel-card {
+.card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 16px;
 }
 
-.toolbar-card {
+.top-bar {
   display: flex;
-  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
-.toolbar-card h2 {
+.top-bar h2 {
   margin: 0;
   font-size: 18px;
 }
@@ -391,13 +268,13 @@ function pct(rate: number): string {
   color: var(--text-muted);
 }
 
-.toolbar-controls {
+.controls {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.segmented {
+.seg {
   display: inline-flex;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -406,7 +283,7 @@ function pct(rate: number): string {
 }
 
 .seg-btn {
-  padding: 5px 10px;
+  padding: 5px 9px;
   font-size: 12px;
   border-radius: 4px;
   color: var(--text-secondary);
@@ -415,7 +292,7 @@ function pct(rate: number): string {
 .seg-btn.is-on {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .kpi-grid {
@@ -428,28 +305,27 @@ function pct(rate: number): string {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.kpi-label {
+.kpi-lbl {
   font-size: 12px;
   color: var(--text-secondary);
 }
 
 .kpi-val {
-  font-size: 22px;
+  font-size: 21px;
 }
-
-.kpi-val.is-green {
+.is-green {
   color: var(--success);
 }
-.kpi-val.is-gold {
+.is-gold {
   color: var(--accent);
 }
-.kpi-val.is-cyan {
+.is-cyan {
   color: var(--info);
 }
 
@@ -458,72 +334,15 @@ function pct(rate: number): string {
   color: var(--text-muted);
 }
 
-.pos-rates {
+.kill-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px 8px;
+  gap: 3px 8px;
   font-size: 12px;
   font-weight: 600;
 }
 
-.cyan {
-  color: var(--info);
-}
-
-.chart-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.chart-head h3 {
-  margin: 0;
-  font-size: 15px;
-}
-
-.legend {
-  display: flex;
-  gap: 12px;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  margin-right: 4px;
-}
-
-.dot.is-green {
-  background: #3fb950;
-}
-.dot.is-gold {
-  background: #f0a500;
-}
-.dot.is-cyan {
-  background: #58a6ff;
-}
-.dot.is-dim {
-  background: #30363d;
-}
-
-.hit-chart-wrap {
-  overflow-x: auto;
-}
-
-.hit-svg {
-  width: 100%;
-  min-width: 360px;
-  height: 120px;
-  display: block;
-}
-
-.list-toolbar {
+.filter-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -532,72 +351,62 @@ function pct(rate: number): string {
   margin-bottom: 12px;
 }
 
-.filter-chips {
+.left-chips {
   display: flex;
   gap: 6px;
-  flex-wrap: wrap;
 }
 
-.search-input {
+.search-in {
   padding: 6px 10px;
   font-size: 12px;
-  width: 210px;
+  width: 200px;
 }
 
-.history-list {
+.row-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.history-row {
+.h-row {
   background: var(--bg);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   overflow: hidden;
 }
 
-.history-row.is-all4 {
+.h-row.is-hit {
   border-color: color-mix(in srgb, var(--success) 55%, var(--border-subtle));
 }
 
-.history-summary {
+.h-summary {
   width: 100%;
   text-align: left;
   padding: 10px 12px;
   display: grid;
-  grid-template-columns: 110px 165px 1fr 110px;
+  grid-template-columns: 110px 160px 1fr 130px;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
-.history-summary:hover {
-  background: rgba(255, 255, 255, 0.02);
-}
-
-.col-period {
+.c-period,
+.c-status {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
-.col-period strong {
-  font-size: 14px;
+.c-status {
+  align-items: flex-end;
 }
 
-.col-tag {
-  display: block;
-  font-size: 10px;
-  color: var(--text-muted);
-  margin-bottom: 4px;
-}
-
-.actual-balls {
+.balls {
   display: flex;
   gap: 5px;
+  margin-top: 3px;
 }
 
-.a-ball {
+.b {
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -611,136 +420,81 @@ function pct(rate: number): string {
   color: var(--text-secondary);
 }
 
-.a-ball.is-hit {
+.b.is-core {
   background: var(--success);
-  color: #08150c;
+  color: #09180e;
 }
 
-.a-ball.is-fifth {
-  opacity: 0.35;
-  border: 1px dashed var(--border);
-}
-
-.pred-duplex {
+.c-kills {
   display: flex;
+  gap: 10px;
   flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
+}
+
+.c-kills .ok {
   color: var(--text-secondary);
 }
-
-.pred-group em {
-  font-style: normal;
-  color: var(--text-muted);
-  margin-right: 3px;
+.c-kills .bad {
+  color: var(--danger);
 }
 
-.pred-group em.is-hit-pos {
-  color: var(--success);
-  font-weight: 700;
-}
-
-.col-result {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-
-.hit-badge {
-  font-size: 12px;
+.badge {
+  font-size: 11px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
 }
-
-.hit-badge.is-green {
-  background: color-mix(in srgb, var(--success) 18%, transparent);
-  color: var(--success);
-}
-.hit-badge.is-gold {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+.badge.is-gold {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
   color: var(--accent);
 }
-.hit-badge.is-cyan {
-  background: color-mix(in srgb, var(--info) 18%, transparent);
+.badge.is-cyan {
+  background: color-mix(in srgb, var(--info) 20%, transparent);
   color: var(--info);
 }
-.hit-badge.is-dim {
+.badge.is-soft {
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
+}
+.badge.is-dim {
   background: var(--inset);
   color: var(--text-muted);
 }
 
-.expand-hint {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.history-detail {
+.h-detail {
   padding: 12px;
   border-top: 1px solid var(--border-subtle);
   background: var(--surface-raised);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
-.detail-grid {
-  display: grid;
-  grid-template-columns: 1.5fr 1fr;
-  gap: 10px;
-}
-
-.detail-box {
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  padding: 10px;
-}
-
-.detail-title {
+.d-title {
   font-size: 11px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   margin-bottom: 8px;
-  font-weight: 600;
 }
 
-.detail-title.is-gold {
-  color: var(--accent);
-}
-.detail-title.is-cyan {
-  color: var(--info);
-}
-
-.detail-codes {
+.d-codes {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.code-chip {
-  padding: 4px 8px;
+.d-chip {
+  padding: 3px 8px;
   border-radius: 4px;
-  background: var(--surface);
+  background: var(--bg);
   border: 1px solid var(--border);
   font-size: 13px;
-  font-weight: 600;
 }
 
-.code-chip.is-exact {
+.d-chip.is-exact {
   border-color: var(--success);
-  background: color-mix(in srgb, var(--success) 18%, transparent);
+  background: color-mix(in srgb, var(--success) 20%, transparent);
   color: var(--success);
+  font-weight: 700;
 }
 
-.s1-part {
-  color: var(--accent);
-}
-.s2-part {
-  color: var(--info);
-}
-
-.status-banner {
+.error-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -750,12 +504,10 @@ function pct(rate: number): string {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
-.loading-box,
-.empty-tip {
-  padding: 32px;
+.loading-box {
+  padding: 36px;
   text-align: center;
   color: var(--text-muted);
-  font-size: 13px;
 }
 
 .mono {
@@ -764,19 +516,16 @@ function pct(rate: number): string {
 .muted {
   color: var(--text-muted);
 }
+.small {
+  font-size: 11px;
+}
 
 @media (max-width: 900px) {
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .history-summary {
+  .h-summary {
     grid-template-columns: 1fr 1fr;
-  }
-  .col-pred {
-    grid-column: 1 / -1;
-  }
-  .detail-grid {
-    grid-template-columns: 1fr;
   }
 }
 
@@ -786,9 +535,6 @@ function pct(rate: number): string {
   }
   .kpi-grid {
     grid-template-columns: 1fr;
-  }
-  .search-input {
-    width: 100%;
   }
 }
 </style>

@@ -3,12 +3,11 @@ import { computed, readonly, ref } from 'vue'
 import type { PlwRecord } from '@/api/history'
 import {
   settleUserTicket,
-  type BetPlayType,
   type SettledSimTicket,
   type UserSimTicket,
 } from '@/utils/betSimulator'
 
-const STORAGE_KEY = 'plw_sim_tickets_v1'
+const STORAGE_KEY = 'plw_lowcost_tickets_v2'
 
 function loadFromStorage(): UserSimTicket[] {
   try {
@@ -25,25 +24,30 @@ function saveToStorage(list: UserSimTicket[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
   } catch {
-    // ignore storage quota error
+    // ignore quota error
   }
 }
 
 const tickets = ref<UserSimTicket[]>(loadFromStorage())
 
-export interface AddTicketInput {
+export interface AddLowCostTicketInput {
   targetPeriod: string
-  playType: BetPlayType
-  positions?: [number[], number[], number[], number[]]
-  directCodes?: string[]
-  bets: number
+  strategyName: string
+  p3Codes: string[]
+  p4Codes: string[]
   unitPrice: number
-  prizePerBet: number
-  note?: string
+  p3Prize: number
+  p4Prize: number
 }
 
-function addTicket(input: AddTicketInput): UserSimTicket {
-  const cost = Number((input.bets * input.unitPrice).toFixed(2))
+function addTicket(input: AddLowCostTicketInput): UserSimTicket {
+  // 硬性守护：每单总组数绝不超过 30 组
+  const p3 = input.p3Codes.slice(0, 30)
+  const remain = Math.max(0, 30 - p3.length)
+  const p4 = input.p4Codes.slice(0, remain)
+  const totalLines = p3.length + p4.length
+  const cost = Number((totalLines * input.unitPrice).toFixed(2))
+
   const now = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
   const createdAt = `${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
@@ -52,14 +56,14 @@ function addTicket(input: AddTicketInput): UserSimTicket {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     createdAt,
     targetPeriod: input.targetPeriod,
-    playType: input.playType,
-    positions: input.positions,
-    directCodes: input.directCodes,
-    bets: input.bets,
+    strategyName: input.strategyName,
+    p3Codes: p3,
+    p4Codes: p4,
+    totalLines,
     unitPrice: input.unitPrice,
-    prizePerBet: input.prizePerBet,
+    p3Prize: input.p3Prize,
+    p4Prize: input.p4Prize,
     cost,
-    note: input.note || '',
   }
 
   tickets.value = [ticket, ...tickets.value].slice(0, 200)
@@ -77,7 +81,6 @@ function clearTickets() {
   saveToStorage([])
 }
 
-/** 模拟打码账本（自动持久化到 localStorage 并随开奖记录核对盈亏） */
 export function useSimLedger(recordsGetter: () => readonly PlwRecord[]) {
   const settledTickets = computed<SettledSimTicket[]>(() => {
     const map = new Map<string, PlwRecord>()

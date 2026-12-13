@@ -13,9 +13,9 @@ const tab = ref<BoardTab>('forecast')
 const drawOpened = ref(false)
 
 const TABS: Array<{ id: BoardTab; label: string }> = [
-  { id: 'forecast', label: '选号预测' },
-  { id: 'sim', label: '模拟盈亏' },
-  { id: 'history', label: '往期对比' },
+  { id: 'forecast', label: '今日≤30组' },
+  { id: 'sim', label: '7天盈亏' },
+  { id: 'history', label: '往期命中' },
   { id: 'analytics', label: '数据分析' },
   { id: 'draw', label: '开奖记录' },
 ]
@@ -30,8 +30,8 @@ function openTab(next: BoardTab) {
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <h1>排列五 · 前四位打码助手</h1>
-        <p>先看前三位 · 再定第四位 · 模拟盈亏</p>
+        <h1>排列五 · 低成本30组缩水工具</h1>
+        <p>七维容错过滤 · 旋转覆盖分散 · 7天周期止盈</p>
       </div>
 
       <nav class="desktop-nav" aria-label="主导航">

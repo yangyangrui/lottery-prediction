@@ -1,16 +1,25 @@
 import { computed, readonly, shallowRef } from 'vue'
 
 import { fetchRecentPlwHistory, type PlwRecord } from '@/api/history'
-import { predictFourDigits, runBacktest } from '@/utils/fourDigitEngine'
+import {
+  evaluateHistoryLowCost,
+  predictLowCostLines,
+  type BudgetStrategy,
+} from '@/utils/fourDigitEngine'
 
-const CACHE_KEY = 'plw_recent_history_v1'
+const CACHE_KEY = 'plw_recent_history_v2'
 const CACHE_TTL_MS = 5 * 60 * 1000
 
 const records = shallowRef<PlwRecord[]>([])
 const loading = shallowRef(false)
 const errorText = shallowRef('')
-const topK = shallowRef<number>(4)
-const backtestSpan = shallowRef<number>(30)
+
+/** 每期组数硬上限：默认 30 组，支持 15 / 20 / 25 / 30（绝不超过 30） */
+const maxLines = shallowRef<number>(30)
+/** 低成本盈利策略 */
+const strategy = shallowRef<BudgetStrategy>('hybrid_weekly')
+/** 历史实测周数（8周=56期 / 12周=84期 / 20周=140期） */
+const evalWeeks = shallowRef<number>(12)
 const initialized = shallowRef(false)
 
 function readCache(): PlwRecord[] | null {
@@ -30,7 +39,7 @@ function writeCache(data: PlwRecord[]) {
   try {
     sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data }))
   } catch {
-    // ignore quota error
+    // ignore
   }
 }
 
@@ -66,28 +75,36 @@ async function loadHistory(force = false) {
 }
 
 const latestRecord = computed(() => records.value[0] ?? null)
-
 const chronological = computed(() => [...records.value].reverse())
 
 const nextPrediction = computed(() => {
   if (chronological.value.length < 20) return null
-  return predictFourDigits(chronological.value, topK.value)
+  return predictLowCostLines(chronological.value, maxLines.value, strategy.value)
 })
 
-const backtestSummary = computed(() => {
+const historyEval = computed(() => {
   if (records.value.length < 60) return null
-  return runBacktest(records.value, backtestSpan.value, topK.value)
+  return evaluateHistoryLowCost(
+    records.value,
+    evalWeeks.value * 7,
+    maxLines.value,
+    strategy.value,
+  )
 })
 
-function setTopK(k: number) {
-  if (k >= 3 && k <= 5) topK.value = k
+function setMaxLines(n: number) {
+  const clamped = Math.max(10, Math.min(30, Math.trunc(n)))
+  maxLines.value = clamped
 }
 
-function setBacktestSpan(span: number) {
-  if (span === 20 || span === 30 || span === 50) backtestSpan.value = span
+function setStrategy(s: BudgetStrategy) {
+  strategy.value = s
 }
 
-/** 全局共享的排列五前四位数据与预测状态 */
+function setEvalWeeks(w: number) {
+  if (w === 8 || w === 12 || w === 20) evalWeeks.value = w
+}
+
 export function useLotteryData() {
   if (!initialized.value && !loading.value) {
     void loadHistory(false)
@@ -98,12 +115,14 @@ export function useLotteryData() {
     latestRecord,
     loading: readonly(loading),
     errorText: readonly(errorText),
-    topK: readonly(topK),
-    backtestSpan: readonly(backtestSpan),
+    maxLines: readonly(maxLines),
+    strategy: readonly(strategy),
+    evalWeeks: readonly(evalWeeks),
     nextPrediction,
-    backtestSummary,
-    setTopK,
-    setBacktestSpan,
+    historyEval,
+    setMaxLines,
+    setStrategy,
+    setEvalWeeks,
     refresh: () => loadHistory(true),
   }
 }
