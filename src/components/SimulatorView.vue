@@ -17,6 +17,7 @@ const {
   odds,
   bankroll,
   nextPrediction,
+  nextRandomLines,
   simReport,
   setEvalWeeks,
   setUnitPrice,
@@ -223,18 +224,36 @@ function pct(r: number, sign = false) {
 
             <div v-if="showNextCodes" class="next-codes-body">
               <div class="nc-toolbar">
-                <span class="muted small">绿=二字定 · 金=三字定 · 蓝=四字定 · 紫=五字定</span>
-                <span v-if="copyTip" class="green small">{{ copyTip }}</span>
+                <span class="gold small"><b>① 混合模型（左）</b> · 绿=二字 金=三字 蓝=四字 紫=五字</span>
+                <div class="nc-btns">
+                  <span v-if="copyTip" class="green small">{{ copyTip }}</span>
+                  <button
+                    type="button"
+                    class="chip-btn is-on"
+                    @click="copyList(nextPrediction.lines.map(fmtCode), `混合模型 ${nextPrediction.totalCombos} 注`)"
+                  >
+                    复制混合模型 ({{ nextPrediction.totalCombos }}注)
+                  </button>
+                </div>
+              </div>
+              <div class="codes-wrap mono">
+                <span v-for="l in nextPrediction.lines" :key="'nm-' + l.code5" class="code-pill" :class="`is-t${l.tier}`">
+                  {{ fmtCode(l) }}
+                </span>
+              </div>
+
+              <div class="nc-toolbar nc-sep">
+                <span class="muted small"><b>② 纯随机对照（右）</b> · 同配比同倍数等概率机选</span>
                 <button
                   type="button"
                   class="chip-btn"
-                  @click="copyList(nextPrediction.lines.map(fmtCode), `第 ${nextPrediction.targetPeriod} 期 ${nextPrediction.totalCombos} 注`)"
+                  @click="copyList(nextRandomLines.map(fmtCode), `纯随机对照 ${nextRandomLines.length} 注`)"
                 >
-                  一键复制全部 {{ nextPrediction.totalCombos }} 注
+                  复制纯随机对照 ({{ nextRandomLines.length }}注)
                 </button>
               </div>
               <div class="codes-wrap mono">
-                <span v-for="l in nextPrediction.lines" :key="l.code5" class="code-pill" :class="`is-t${l.tier}`">
+                <span v-for="l in nextRandomLines" :key="'nr-' + l.code5" class="code-pill is-dim">
                   {{ fmtCode(l) }}
                 </span>
               </div>
@@ -639,6 +658,16 @@ function pct(r: number, sign = false) {
   gap: 8px;
   flex-wrap: wrap;
   margin: 10px 0 8px;
+}
+.nc-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.nc-sep {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
 }
 .codes-wrap {
   display: flex;

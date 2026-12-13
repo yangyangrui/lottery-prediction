@@ -5,6 +5,7 @@ import { runFlatWeeklySim, type OddsTable } from '@/utils/betSimulator'
 import {
   buildBacktestRow,
   buildMixedPrediction,
+  buildRandomMixedLines,
   computePositionDetails,
   DEFAULT_FACTORS,
   DEFAULT_TIERS,
@@ -209,6 +210,18 @@ const nextPrediction = computed(() => {
   return buildMixedPrediction(det, settings.value, target)
 })
 
+const nextRandomLines = computed(() => {
+  const pred = nextPrediction.value
+  if (!pred) return []
+  const counts: Record<Tier, number> = {
+    2: pred.byTier[2].length,
+    3: pred.byTier[3].length,
+    4: pred.byTier[4].length,
+    5: pred.byTier[5].length,
+  }
+  return buildRandomMixedLines(settings.value, counts, pred.targetPeriod)
+})
+
 const backtestRows = computed(() => {
   const chrono = chronological.value
   const len = chrono.length
@@ -326,6 +339,7 @@ export function useLotteryData() {
     bankroll: readonly(bankroll),
     nextDetails,
     nextPrediction,
+    nextRandomLines,
     backtestRows,
     simReport,
     toggleTier,
