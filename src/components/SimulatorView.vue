@@ -72,9 +72,32 @@ function toggleDayCodes(period: string) {
   expandedDayPeriod.value = expandedDayPeriod.value === period ? null : period
 }
 
-async function copyList(codes: string[], label: string) {
+function formatGroupedCopyText(lines: ReadonlyArray<{ tier: Tier; code4: string; code5: string; mult?: number }>) {
+  const rows: string[] = []
+  for (const tier of ALL_TIERS) {
+    const group = lines.filter((l) => l.tier === tier)
+    if (group.length === 0) continue
+    const byMult = new Map<number, string[]>()
+    for (const line of group) {
+      const mult = line.mult || 1
+      const code = line.tier === 5 ? line.code5 : line.code4
+      const bucket = byMult.get(mult)
+      if (bucket) bucket.push(code)
+      else byMult.set(mult, [code])
+    }
+    for (const [mult, codes] of byMult) {
+      rows.push(`${TIER_NAMES[tier]} x${mult} ${codes.join(' ')}`)
+    }
+  }
+  return rows.join('\n')
+}
+
+async function copyLines(
+  lines: ReadonlyArray<{ tier: Tier; code4: string; code5: string; mult?: number }>,
+  label: string,
+) {
   try {
-    await navigator.clipboard.writeText(codes.join(' '))
+    await navigator.clipboard.writeText(formatGroupedCopyText(lines))
     copyTip.value = `已复制${label}`
     window.setTimeout(() => {
       if (copyTip.value === `已复制${label}`) copyTip.value = ''
@@ -229,7 +252,7 @@ function pct(r: number, sign = false) {
                   <button
                     type="button"
                     class="chip-btn is-on"
-                    @click="copyList(nextPrediction.lines.map(fmtCode), `混合模型 ${nextPrediction.totalCombos} 注`)"
+                    @click="copyLines(nextPrediction.lines, `混合模型 ${nextPrediction.totalCombos} 注`)"
                   >
                     复制混合模型 ({{ nextPrediction.totalCombos }}注)
                   </button>
@@ -246,7 +269,7 @@ function pct(r: number, sign = false) {
                 <button
                   type="button"
                   class="chip-btn"
-                  @click="copyList(nextRandomLines.map(fmtCode), `纯随机对照 ${nextRandomLines.length} 注`)"
+                  @click="copyLines(nextRandomLines, `纯随机对照 ${nextRandomLines.length} 注`)"
                 >
                   复制纯随机对照 ({{ nextRandomLines.length }}注)
                 </button>
