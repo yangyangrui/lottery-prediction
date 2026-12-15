@@ -136,8 +136,13 @@ function money(v: number, sign = false) {
       <DailyRecommendCard />
 
       <section class="card">
-        <h3 class="h3">混合打法设置（每期动态切换定位 + 组合池内抽样）</h3>
-        <PlaySetup />
+        <details class="adv-fold">
+          <summary class="adv-sum">
+            ⚙ 高级设置（种子 / 运气 / 高低 / 注数）— 不想折腾就不用打开，直接用上方「每日推荐」
+          </summary>
+          <h3 class="h3 mt-adv">混合打法设置（每期动态切换定位 + 组合池内抽样）</h3>
+          <PlaySetup />
+        </details>
         <div class="row-inline">
           <span class="muted small">单注金额</span>
           <div class="seg">
@@ -381,6 +386,18 @@ function money(v: number, sign = false) {
 .h3 {
   margin: 0 0 12px;
   font-size: 15px;
+}
+.adv-sum {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.adv-fold[open] .adv-sum {
+  color: var(--accent);
+}
+.mt-adv {
+  margin-top: 12px;
 }
 .top-strip {
   display: flex;
