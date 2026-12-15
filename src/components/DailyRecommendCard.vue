@@ -55,7 +55,7 @@ async function onCopy() {
     <div class="rec-head">
       <div class="rec-title-wrap">
         <span class="rec-badge">每日推荐参考</span>
-        <strong class="mono">第 {{ dailyRecommendation.targetPeriod }} 期 · 三字定主力单（三字定16注 x2）</strong>
+        <strong class="mono">第 {{ dailyRecommendation.targetPeriod }} 期 · 三字定主力单（三字定10注 x2）</strong>
         <span class="rec-cost mono">
           (¥{{ dailyRecommendation.prediction.lines.reduce((s, l) => s + (l.mult || 1) * unitPrice, 0).toLocaleString() }}/期)
         </span>
@@ -79,7 +79,7 @@ async function onCopy() {
           {{ pos }}{{ zoneLabel(dailyRecommendation.settings.posZones[idx]) }}
         </b>
       </span>
-      <span class="meta-chip">配比：<b>三字16(x2) + 二字2(x1) + 四字2(x1)</b></span>
+      <span class="meta-chip">配比：<b>三字10(x2) + 二字8(x1) + 四字2(x1)</b></span>
       <span class="meta-chip">核心<b>4码</b> · 运气<b>30%</b> · 今日固定种子 <b>#{{ dailyRecommendation.settings.seed }}</b></span>
     </div>
 
@@ -98,7 +98,7 @@ async function onCopy() {
     </div>
 
     <div class="rec-note">
-      提示：三字定16注x2为主力（单注2元、中一注¥1900），二字定2注、四字定2注轻仓搭配，每天按期号自动锁定一套参数，避免反复折腾；彩票每期独立且长期负期望，请仅作小额模拟参考。
+      提示：三字定10注x2为主力（单注2元、中一注¥1900），二字定8注、四字定2注搭配，每天按期号自动锁定一套参数，避免反复折腾；彩票每期独立且长期负期望，请仅作小额模拟参考。
     </div>
   </section>
 </template>

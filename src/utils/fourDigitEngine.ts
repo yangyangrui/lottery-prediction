@@ -958,8 +958,8 @@ export function buildDailyRecommendation(
   const dailySeed = (hashStr(`daily-rec|${targetPeriod}`) % MAX_SEED) + 1
   const settings: MixedSettings = {
     tiers: {
-      2: { enabled: true, count: 2, mult: 1 },
-      3: { enabled: true, count: 16, mult: 2 },
+      2: { enabled: true, count: 8, mult: 1 },
+      3: { enabled: true, count: 10, mult: 2 },
       4: { enabled: true, count: 2, mult: 1 },
       5: { enabled: false, count: 0, mult: 1 },
     },
