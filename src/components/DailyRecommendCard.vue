@@ -39,7 +39,7 @@ async function onCopy() {
     const group = rec.prediction.byTier[tier]
     if (group.length === 0) continue
     const codes = group.map((l) => (l.tier === 5 ? l.code5 : l.code4))
-    rows.push(`${TIER_NAMES[tier]} x1 ${codes.join(' ')}`)
+    rows.push(`${TIER_NAMES[tier]} x${group[0].mult || 1} ${codes.join(' ')}`)
   }
   try {
     await navigator.clipboard.writeText(rows.join('\n'))
@@ -55,9 +55,9 @@ async function onCopy() {
     <div class="rec-head">
       <div class="rec-title-wrap">
         <span class="rec-badge">每日推荐参考</span>
-        <strong class="mono">第 {{ dailyRecommendation.targetPeriod }} 期 · 20注小成本均衡单</strong>
+        <strong class="mono">第 {{ dailyRecommendation.targetPeriod }} 期 · 三字定主力单（三字定16注 x2）</strong>
         <span class="rec-cost mono">
-          (¥{{ (dailyRecommendation.prediction.totalCombos * unitPrice).toLocaleString() }}/期)
+          (¥{{ dailyRecommendation.prediction.lines.reduce((s, l) => s + (l.mult || 1) * unitPrice, 0).toLocaleString() }}/期)
         </span>
       </div>
       <div class="rec-actions">
@@ -79,7 +79,7 @@ async function onCopy() {
           {{ pos }}{{ zoneLabel(dailyRecommendation.settings.posZones[idx]) }}
         </b>
       </span>
-      <span class="meta-chip">配比：<b>二字12 + 三字6 + 四字2</b></span>
+      <span class="meta-chip">配比：<b>三字16(x2) + 二字2(x1) + 四字2(x1)</b></span>
       <span class="meta-chip">核心<b>4码</b> · 运气<b>30%</b> · 今日固定种子 <b>#{{ dailyRecommendation.settings.seed }}</b></span>
     </div>
 
@@ -98,7 +98,7 @@ async function onCopy() {
     </div>
 
     <div class="rec-note">
-      提示：二字定12注打底回血、三字定6注博中奖、四字定2注轻仓防漏，每天按期号自动锁定一套参数，避免反复折腾；彩票每期独立且长期负期望，请仅作小额模拟参考。
+      提示：三字定16注x2为主力（单注2元、中一注¥1900），二字定2注、四字定2注轻仓搭配，每天按期号自动锁定一套参数，避免反复折腾；彩票每期独立且长期负期望，请仅作小额模拟参考。
     </div>
   </section>
 </template>
