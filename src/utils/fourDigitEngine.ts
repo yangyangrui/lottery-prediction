@@ -51,6 +51,8 @@ export interface MixedSettings {
   codesPerPos: number
   /** 高低概率选号搭配模式 */
   highLowMode: HighLowMode
+  /** 用户自选允许的高低配比（前四位高概率个数 0..4，如 [2, 3] 表示只保留 2高2低 和 3高1低；空数组表示自动按统计） */
+  allowedHighCounts: number[]
   /** 运气与每期变化度 (0~1)：越高每期选位和组合变化越丰富 */
   luck: number
   /** 摇一摇种子 */
@@ -124,6 +126,19 @@ export interface PrevDrawPosComparison {
   recentTotal: number
 }
 
+export interface HighLowPatternStat {
+  /** 如 "HHLL" */
+  key: string
+  /** 如 "高高低低" */
+  label: string
+  highCount: number
+  count: number
+  rate: number
+  currentOmit: number
+  /** 二阶综合得分 (0~100) */
+  score: number
+}
+
 export interface HighLowHistoryReview {
   prevPeriod: string
   prevDay: string
@@ -131,9 +146,28 @@ export interface HighLowHistoryReview {
   positions: PrevDrawPosComparison[]
   /** 上期前四位高低配比，如 "2高2低" */
   prevRatio4: string
-  /** 最近 30 期前四位高低配比分布（4高0低 .. 0高4低） */
-  ratioDist4: Array<{ label: string; highCount: number; count: number; rate: number }>
+  /** 最近窗口内前四位高低配比分布（4高0低 .. 0高4低） */
+  ratioDist4: Array<{ label: string; highCount: number; count: number; rate: number; currentOmit: number }>
+  /** 16 种具体位置高低形态统计 Top 6（如 高高低低、高低高低） */
+  topPatterns16: HighLowPatternStat[]
+  /** 近 15 期高低走势矩阵（旧 -> 新） */
+  recentMatrix: Array<{
+    period: string
+    shortPeriod: string
+    flags: readonly [boolean, boolean, boolean, boolean] // true=高(1~5名), false=低(6~10名)
+    highCount: number
+  }>
   samplePeriods: number
+}
+
+/** 因果二阶高低形态统计（用于给候选组合做二阶高低形态加权） */
+export interface CausalHighLowStats {
+  /** 各位置近期高概率区命中率 (0~1) */
+  posHighRates: number[]
+  /** 16 种前四位高低形态的二阶预测概率（key = "HHHH".."LLLL"） */
+  patternProbs: Map<string, number>
+  /** 5 种前四位高低个数 (0..4) 的二阶预测概率 */
+  ratioProbs: number[]
 }
 
 export interface BacktestRow {
@@ -362,11 +396,21 @@ function sampleTierLines(
   details: PositionDetail[],
   settings: MixedSettings,
   targetPeriod: string,
+  hlStats?: CausalHighLowStats,
 ): PositionedBetLine[] {
   if (count <= 0) return []
   const templates = positionTemplates(posScope, tier)
   const rng = mulberry32(hashStr(`mix|${tier}|${targetPeriod}|${settings.seed}`))
   const luck = Math.max(0, Math.min(1, settings.luck))
+
+  // 为每个位置建立 高概率区(前5名) 集合，用于二阶高低形态打分
+  const highSets = [0, 1, 2, 3, 4].map(
+    (pos) => new Set(details[pos].ranked.slice(0, 5).map((x) => x.digit)),
+  )
+  const allowedSet =
+    settings.highLowMode === 'balanced_hl' && settings.allowedHighCounts.length > 0
+      ? new Set(settings.allowedHighCounts)
+      : null
 
   // 为每个模板计算“当期动态偏好分”：核心号集中度 + 运气扰动，让每期自动切换不同定位组合
   const templateBias = templates.map((tpl) => {
@@ -425,8 +469,36 @@ function sampleTierLines(
       if (seen.has(code5)) continue
       seen.add(code5)
 
-      const baseScore = scoreCombo(pat, details, settings.factors.patternFilter)
-      const sampleScore = baseScore + bias * 0.25 + (0.15 + luck * 1.15) * gumbel(rng)
+      let baseScore = scoreCombo(pat, details, settings.factors.patternFilter)
+
+      // 二阶高低形态加权与用户自选配比过滤
+      if (settings.highLowMode === 'balanced_hl' && hlStats) {
+        let highCnt = 0
+        for (let i = 0; i < tpl.length; i += 1) {
+          if (highSets[tpl[i]].has(combo[i])) highCnt += 1
+        }
+        if (tier === 4) {
+          const hlKey = [0, 1, 2, 3].map((p) => (highSets[p].has(pat[p]!) ? 'H' : 'L')).join('')
+          const pPat = hlStats.patternProbs.get(hlKey) ?? 1 / 16
+          const pRat = hlStats.ratioProbs[highCnt] ?? 0.2
+          baseScore += 0.55 * Math.log(pPat + EPS) + 0.45 * Math.log(pRat + EPS)
+          if (allowedSet && !allowedSet.has(highCnt)) baseScore -= 3.2
+        } else if (tier === 3) {
+          // 3字定按比例映射到前四位高低个数区间
+          const mappedHigh = highCnt
+          if (allowedSet && !allowedSet.has(mappedHigh) && !allowedSet.has(mappedHigh + 1)) {
+            baseScore -= 1.8
+          }
+          if (highCnt === 1 || highCnt === 2) baseScore += 0.22
+        } else if (tier === 2) {
+          // 2字定：若用户只选 4高0低 则偏向2高；只选 0高4低 偏向0高；否则1高1低略优
+          if (allowedSet && !allowedSet.has(4) && highCnt === 2) baseScore -= 0.12
+          if (allowedSet && !allowedSet.has(0) && highCnt === 0) baseScore -= 0.12
+          if (highCnt === 1) baseScore += 0.16
+        }
+      }
+
+      const sampleScore = baseScore + bias * 0.25 + (luck > 0 ? luck * 1.15 * gumbel(rng) : 0)
       candidates.push({ pat, code5, posLabel, baseScore, sampleScore })
     }
   }
@@ -448,17 +520,18 @@ function sampleTierLines(
 }
 
 /**
- * 核心入口：生成当期混合打法方案（2/3/4/5字定自由组合，支持纯高/高低搭配/偏低反选）
+ * 核心入口：生成当期混合打法方案（2/3/4/5字定自由组合，支持纯高/二阶高低算法/偏低反选）
  */
 export function buildMixedPrediction(
   details: PositionDetail[],
   settings: MixedSettings,
   targetPeriod: string,
-  /** 可选：最近 30 期各位置高概率区命中率（0~1），用于高低搭配模式自适应调整高低比例 */
-  recentHighRates?: number[],
+  /** 可选：因果二阶高低形态统计（严格只用当期之前历史） */
+  hlStats?: CausalHighLowStats,
 ): MixedPrediction {
   const n = Math.max(3, Math.min(5, Math.trunc(settings.codesPerPos)))
   const mode = settings.highLowMode ?? 'balanced_hl'
+  const recentHighRates = hlStats?.posHighRates
 
   const corePicks: number[][] = []
   const highPicks: number[][] = []
@@ -466,25 +539,28 @@ export function buildMixedPrediction(
 
   for (let pos = 0; pos < 5; pos += 1) {
     const rankedDigits = details[pos].ranked.map((x) => x.digit)
-    const highZone = rankedDigits.slice(0, 5) // 排名前5（高概率区）
-    const lowZone = rankedDigits.slice(5, 10) // 排名后5（低概率区：6~10名）
+    const highZone = rankedDigits.slice(0, 5)
+    const lowZone = rankedDigits.slice(5, 10)
 
     let hCount = n
     if (mode === 'balanced_hl') {
-      // 默认高低搭配：若 n=3 -> 2高1低；n=4 -> 2高2低或3高1低；n=5 -> 3高2低
-      // 结合最近 30 期该位置实际高区命中率微调：若近期高区偏少，多配1个低概率号
-      const hr = recentHighRates?.[pos] ?? 0.5
-      if (n === 3) hCount = hr >= 0.52 ? 2 : 1
-      else if (n === 4) hCount = hr >= 0.53 ? 3 : 2
-      else hCount = hr >= 0.55 ? 3 : 2
+      // 若用户自选了高低配比，按自选配比的均值调整每位置高/低配额；否则按历史高区命中率自适应
+      const allowed = settings.allowedHighCounts
+      const targetHighShare =
+        allowed.length > 0
+          ? allowed.reduce((a, b) => a + b, 0) / (allowed.length * 4)
+          : (recentHighRates?.[pos] ?? 0.5)
+      if (targetHighShare >= 0.85) hCount = n
+      else if (targetHighShare <= 0.15) hCount = Math.min(1, n)
+      else {
+        hCount = Math.max(1, Math.min(n - 1, Math.round(n * targetHighShare)))
+      }
     } else if (mode === 'low_focus') {
-      // 偏低概率反选：主要从 6~10 名取，留 1 个高概率防热
       hCount = 1
     }
     const lCount = n - hCount
     const pickedH = highZone.slice(0, hCount)
-    // 低概率区优先取排名靠后的冷端 + 中低端交替（如第10名、第6名、第9名）
-    const lowOrdered = [lowZone[4], lowZone[0], lowZone[3], lowZone[1], lowZone[2]].filter(
+    const lowOrdered = [lowZone[0], lowZone[4], lowZone[1], lowZone[3], lowZone[2]].filter(
       (d): d is number => d !== undefined,
     )
     const pickedL = lowOrdered.slice(0, lCount)
@@ -498,9 +574,18 @@ export function buildMixedPrediction(
   for (const t of ALL_TIERS) {
     const cfg = settings.tiers[t]
     if (cfg.enabled && cfg.count > 0) {
-      // 二字定 / 三字定 / 四字定严格只在前四位（万千百十）内选位，只有五字定才用全部 5 位
       const tierScope = t === 5 ? 5 : 4
-      byTier[t] = sampleTierLines(t, cfg.count, cfg.mult, tierScope, corePicks, details, settings, targetPeriod)
+      byTier[t] = sampleTierLines(
+        t,
+        cfg.count,
+        cfg.mult,
+        tierScope,
+        corePicks,
+        details,
+        settings,
+        targetPeriod,
+        hlStats,
+      )
     }
   }
 
@@ -592,9 +677,9 @@ export function buildBacktestRow(
   details: PositionDetail[],
   settings: MixedSettings,
   target: PlwRecord,
-  recentHighRates?: number[],
+  hlStats?: CausalHighLowStats,
 ): BacktestRow {
-  const model = buildMixedPrediction(details, settings, target.period, recentHighRates)
+  const model = buildMixedPrediction(details, settings, target.period, hlStats)
   const counts: Record<Tier, number> = {
     2: model.byTier[2].length,
     3: model.byTier[3].length,
@@ -617,13 +702,101 @@ export function buildBacktestRow(
   }
 }
 
+const ALL_16_PATTERNS: string[] = Array.from({ length: 16 }, (_, mask) =>
+  [3, 2, 1, 0].map((bit) => ((mask >> bit) & 1 ? 'H' : 'L')).join(''),
+)
+
+function hlKeyToLabel(key: string): string {
+  return key.replace(/H/g, '高').replace(/L/g, '低')
+}
+
 /**
- * 统计上期开奖 vs 开奖前算法高低概率排名，以及近 30 期高低概率区真实命中分布
+ * 计算时刻 t 之前的因果二阶高低形态统计（绝不使用 t 及之后的数据）
+ */
+export function computeCausalHighLowStats(
+  chronological: PlwRecord[],
+  detailsByT: Map<number, PositionDetail[]>,
+  beforeIndex: number,
+  windowSize = 60,
+): CausalHighLowStats {
+  const start = Math.max(0, beforeIndex - windowSize)
+  const posHigh = [0, 0, 0, 0, 0]
+  const patCount = new Map<string, number>()
+  const patOmit = new Map<string, number>()
+  const transCount = new Map<string, number>()
+  const ratioCount = [0.5, 1.5, 2.5, 1.5, 0.5] // 温和先验（贴合 1:4:6:4:1 组合分布）
+  for (const k of ALL_16_PATTERNS) {
+    patCount.set(k, 0.5)
+    patOmit.set(k, windowSize)
+    transCount.set(k, 0.3)
+  }
+
+  let total = 0
+  let prevKey = ''
+  const historyKeys: string[] = []
+
+  for (let i = start; i < beforeIndex; i += 1) {
+    const det = detailsByT.get(i)
+    if (!det) continue
+    total += 1
+    const rec = chronological[i]
+    let hc4 = 0
+    let key = ''
+    for (let pos = 0; pos < 5; pos += 1) {
+      const rankIdx = det[pos].ranked.findIndex((x) => x.digit === rec.digits[pos])
+      const isH = rankIdx >= 0 && rankIdx < 5
+      if (isH) posHigh[pos] += 1
+      if (pos < 4) {
+        if (isH) hc4 += 1
+        key += isH ? 'H' : 'L'
+      }
+    }
+    patCount.set(key, (patCount.get(key) ?? 0.5) + 1)
+    ratioCount[hc4] += 1
+    historyKeys.push(key)
+    prevKey = key
+  }
+
+  // 统计每种形态的当前遗漏 & 一阶转移 P(nextKey | prevKey)
+  for (let idx = historyKeys.length - 1; idx >= 0; idx -= 1) {
+    const k = historyKeys[idx]
+    if (patOmit.get(k) === windowSize) {
+      patOmit.set(k, historyKeys.length - 1 - idx)
+    }
+    if (idx > 0 && historyKeys[idx - 1] === prevKey) {
+      transCount.set(k, (transCount.get(k) ?? 0.3) + 1)
+    }
+  }
+
+  const freqArr = norm(ALL_16_PATTERNS.map((k) => patCount.get(k) ?? 0.5))
+  const transArr = norm(ALL_16_PATTERNS.map((k) => transCount.get(k) ?? 0.3))
+  const omitArr = norm(
+    ALL_16_PATTERNS.map((k) => {
+      const o = patOmit.get(k) ?? 16
+      return 0.5 + (1 - Math.exp(-o / 18))
+    }),
+  )
+  const fused = norm(
+    ALL_16_PATTERNS.map((_, idx) => 0.45 * freqArr[idx] + 0.3 * transArr[idx] + 0.25 * omitArr[idx]),
+  )
+
+  const patternProbs = new Map<string, number>()
+  ALL_16_PATTERNS.forEach((k, idx) => patternProbs.set(k, fused[idx]))
+
+  return {
+    posHighRates: total > 0 ? posHigh.map((h) => h / total) : [0.5, 0.5, 0.5, 0.5, 0.5],
+    patternProbs,
+    ratioProbs: norm(ratioCount),
+  }
+}
+
+/**
+ * 统计上期开奖 vs 开奖前算法高低概率排名、近 60 期 16 种高低形态排行、近 15 期高低走势矩阵
  */
 export function buildHighLowReview(
   chronological: PlwRecord[],
   detailsByT: Map<number, PositionDetail[]>,
-  windowSize = 30,
+  windowSize = 60,
 ): HighLowHistoryReview | null {
   const len = chronological.length
   if (len < 2) return null
@@ -634,24 +807,78 @@ export function buildHighLowReview(
 
   const startIdx = Math.max(0, len - windowSize)
   const posHighCounts = [0, 0, 0, 0, 0]
-  const ratioCounts = [0, 0, 0, 0, 0] // index = highCount in 0..4
-  let validPeriods = 0
+  const ratioCounts = [0, 0, 0, 0, 0]
+  const ratioOmit = [windowSize, windowSize, windowSize, windowSize, windowSize]
+  const patCounts = new Map<string, number>()
+  const patOmit = new Map<string, number>()
+  for (const k of ALL_16_PATTERNS) {
+    patCounts.set(k, 0)
+    patOmit.set(k, windowSize)
+  }
+
+  const timeline: Array<{
+    period: string
+    shortPeriod: string
+    flags: readonly [boolean, boolean, boolean, boolean]
+    highCount: number
+    key: string
+  }> = []
 
   for (let t = startIdx; t < len; t += 1) {
     const det = detailsByT.get(t)
     if (!det) continue
-    validPeriods += 1
     const rec = chronological[t]
+    const flags: boolean[] = []
     let highIn4 = 0
     for (let pos = 0; pos < 5; pos += 1) {
       const rankIdx = det[pos].ranked.findIndex((x) => x.digit === rec.digits[pos])
-      if (rankIdx >= 0 && rankIdx < 5) {
-        posHighCounts[pos] += 1
-        if (pos < 4) highIn4 += 1
+      const isH = rankIdx >= 0 && rankIdx < 5
+      if (isH) posHighCounts[pos] += 1
+      if (pos < 4) {
+        flags.push(isH)
+        if (isH) highIn4 += 1
       }
     }
+    const key = flags.map((f) => (f ? 'H' : 'L')).join('')
     ratioCounts[highIn4] += 1
+    patCounts.set(key, (patCounts.get(key) ?? 0) + 1)
+    timeline.push({
+      period: rec.period,
+      shortPeriod: rec.period.slice(-3) || rec.period,
+      flags: [flags[0], flags[1], flags[2], flags[3]],
+      highCount: highIn4,
+      key,
+    })
   }
+
+  const validPeriods = timeline.length
+  for (let i = validPeriods - 1; i >= 0; i -= 1) {
+    const item = timeline[i]
+    const dist = validPeriods - 1 - i
+    if (ratioOmit[item.highCount] === windowSize) ratioOmit[item.highCount] = dist
+    if (patOmit.get(item.key) === windowSize) patOmit.set(item.key, dist)
+  }
+
+  const nextCausalStats = computeCausalHighLowStats(chronological, detailsByT, len, windowSize)
+  const maxPatProb = Math.max(...ALL_16_PATTERNS.map((k) => nextCausalStats.patternProbs.get(k) ?? 0), EPS)
+
+  const denom = Math.max(1, validPeriods)
+  const topPatterns16: HighLowPatternStat[] = ALL_16_PATTERNS.map((key) => {
+    const count = patCounts.get(key) ?? 0
+    const highCount = key.split('').filter((c) => c === 'H').length
+    const p = nextCausalStats.patternProbs.get(key) ?? 0
+    return {
+      key,
+      label: hlKeyToLabel(key),
+      highCount,
+      count,
+      rate: count / denom,
+      currentOmit: patOmit.get(key) ?? validPeriods,
+      score: Math.round((p / maxPatProb) * 100),
+    }
+  })
+    .sort((a, b) => b.score - a.score || b.count - a.count)
+    .slice(0, 6)
 
   let prevHighIn4 = 0
   const positions: PrevDrawPosComparison[] = [0, 1, 2, 3, 4].map((pos) => {
@@ -672,12 +899,12 @@ export function buildHighLowReview(
     }
   })
 
-  const denom = Math.max(1, validPeriods)
   const ratioDist4 = [4, 3, 2, 1, 0].map((hc) => ({
     label: `${hc}高${4 - hc}低`,
     highCount: hc,
     count: ratioCounts[hc],
     rate: ratioCounts[hc] / denom,
+    currentOmit: ratioOmit[hc],
   }))
 
   return {
@@ -687,6 +914,13 @@ export function buildHighLowReview(
     positions,
     prevRatio4: `${prevHighIn4}高${4 - prevHighIn4}低`,
     ratioDist4,
+    topPatterns16,
+    recentMatrix: timeline.slice(-15).map(({ period, shortPeriod, flags, highCount }) => ({
+      period,
+      shortPeriod,
+      flags,
+      highCount,
+    })),
     samplePeriods: validPeriods,
   }
 }
@@ -707,7 +941,7 @@ export function findWinningSeedsForDraw(
   draw: PlwRecord,
   maxSeed = 200,
   limit = 24,
-  recentHighRates?: number[],
+  hlStats?: CausalHighLowStats,
 ): { totalFound: number; hits: WinningSeedHit[] } {
   const hits: WinningSeedHit[] = []
   const actual5 = draw.digits
@@ -717,7 +951,7 @@ export function findWinningSeedsForDraw(
       detailsBeforeDraw,
       { ...settings, seed: s },
       draw.period,
-      recentHighRates,
+      hlStats,
     )
     const matched = pred.lines.filter((l) => isLineHit(l, actual5))
     if (matched.length === 0) continue

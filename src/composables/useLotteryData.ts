@@ -7,6 +7,7 @@ import {
   buildHighLowReview,
   buildMixedPrediction,
   buildRandomMixedLines,
+  computeCausalHighLowStats,
   computePositionDetails,
   DEFAULT_FACTORS,
   DEFAULT_TIERS,
@@ -38,6 +39,7 @@ interface PersistedSettings {
   tiers: Record<Tier, TierBudget>
   codesPerPos: number
   highLowMode: HighLowMode
+  allowedHighCounts: number[]
   luck: number
   seed: number
   factors: FactorSwitches
@@ -78,6 +80,11 @@ const highLowMode = shallowRef<HighLowMode>(
     ? saved.highLowMode
     : 'balanced_hl',
 )
+const allowedHighCounts = shallowRef<number[]>(
+  Array.isArray(saved.allowedHighCounts) && saved.allowedHighCounts.length > 0
+    ? saved.allowedHighCounts.filter((x) => Number.isInteger(x) && x >= 0 && x <= 4)
+    : [1, 2, 3],
+)
 const luck = shallowRef(
   typeof saved.luck === 'number' && saved.luck >= 0 && saved.luck <= 1 ? saved.luck : 1,
 )
@@ -109,6 +116,7 @@ function persistNow() {
       tiers: tiers.value,
       codesPerPos: codesPerPos.value,
       highLowMode: highLowMode.value,
+      allowedHighCounts: allowedHighCounts.value,
       luck: luck.value,
       seed: seed.value,
       factors: factors.value,
@@ -125,7 +133,7 @@ function persistNow() {
 }
 
 watch(
-  [tiers, codesPerPos, highLowMode, luck, seed, factors, evalWeeks, unitPrice, odds, bankroll],
+  [tiers, codesPerPos, highLowMode, allowedHighCounts, luck, seed, factors, evalWeeks, unitPrice, odds, bankroll],
   () => {
     persistNow()
   },
@@ -207,33 +215,13 @@ const settings = computed<MixedSettings>(() => ({
   tiers: tiers.value,
   codesPerPos: codesPerPos.value,
   highLowMode: highLowMode.value,
+  allowedHighCounts: allowedHighCounts.value,
   luck: luck.value,
   seed: seed.value,
   factors: factors.value,
 }))
 
-/** 计算时刻 t 之前最近 30 期各位置高概率区(前5名)命中率（严格无未来函数） */
-function causalHighRatesBefore(t: number): number[] {
-  const chrono = chronological.value
-  const map = detailsByT.value
-  const start = Math.max(0, t - 30)
-  const hits = [0, 0, 0, 0, 0]
-  let total = 0
-  for (let i = start; i < t; i += 1) {
-    const det = map.get(i)
-    if (!det) continue
-    total += 1
-    const rec = chrono[i]
-    for (let pos = 0; pos < 5; pos += 1) {
-      const rankIdx = det[pos].ranked.findIndex((x) => x.digit === rec.digits[pos])
-      if (rankIdx >= 0 && rankIdx < 5) hits[pos] += 1
-    }
-  }
-  if (total === 0) return [0.5, 0.5, 0.5, 0.5, 0.5]
-  return hits.map((h) => h / total)
-}
-
-const highLowReview = computed(() => buildHighLowReview(chronological.value, detailsByT.value, 30))
+const highLowReview = computed(() => buildHighLowReview(chronological.value, detailsByT.value, 60))
 
 const nextDetails = computed(() => detailsByT.value.get(chronological.value.length) ?? null)
 
@@ -242,7 +230,8 @@ const nextPrediction = computed(() => {
   const last = latestRecord.value
   if (!det || !last) return null
   const target = last.nextPeriod || nextPeriodString(last.period)
-  return buildMixedPrediction(det, settings.value, target, causalHighRatesBefore(chronological.value.length))
+  const hlStats = computeCausalHighLowStats(chronological.value, detailsByT.value, chronological.value.length, 60)
+  return buildMixedPrediction(det, settings.value, target, hlStats)
 })
 
 const nextRandomLines = computed(() => {
@@ -266,7 +255,8 @@ const backtestRows = computed(() => {
   for (let t = from; t < len; t += 1) {
     const det = detailsByT.value.get(t)
     if (!det) continue
-    rows.push(buildBacktestRow(det, settings.value, chrono[t], causalHighRatesBefore(t)))
+    const hlStats = computeCausalHighLowStats(chrono, detailsByT.value, t, 60)
+    rows.push(buildBacktestRow(det, settings.value, chrono[t], hlStats))
   }
   return rows
 })
@@ -291,14 +281,8 @@ const latestWinningSeeds = computed<{
       ? Math.min(latestSeedScanLimit.value, 120)
       : latestSeedScanLimit.value
   const displayLimit = cap >= 500 ? 36 : 24
-  const found = findWinningSeedsForDraw(
-    det,
-    settings.value,
-    last,
-    cap,
-    displayLimit,
-    causalHighRatesBefore(chrono.length - 1),
-  )
+  const hlStats = computeCausalHighLowStats(chrono, detailsByT.value, chrono.length - 1, 60)
+  const found = findWinningSeedsForDraw(det, settings.value, last, cap, displayLimit, hlStats)
   return {
     period: last.period,
     maxSeed: cap,
@@ -378,10 +362,21 @@ function toggleFactor(key: keyof FactorSwitches) {
 
 const useFiveDigitCode = computed(() => tiers.value[5].enabled && tiers.value[5].count > 0)
 
+function toggleAllowedHighCount(hc: number) {
+  const curr = new Set(allowedHighCounts.value)
+  if (curr.has(hc)) {
+    if (curr.size > 1) curr.delete(hc)
+  } else {
+    curr.add(hc)
+  }
+  allowedHighCounts.value = [...curr].sort((a, b) => b - a)
+}
+
 function resetDefaults() {
   tiers.value = cloneTiers(DEFAULT_TIERS)
   codesPerPos.value = 4
   highLowMode.value = 'balanced_hl'
+  allowedHighCounts.value = [1, 2, 3]
   luck.value = 1
   seed.value = 2
   factors.value = { ...DEFAULT_FACTORS }
@@ -403,6 +398,7 @@ export function useLotteryData() {
     tiers: readonly(tiers),
     codesPerPos: readonly(codesPerPos),
     highLowMode: readonly(highLowMode),
+    allowedHighCounts: readonly(allowedHighCounts),
     luck: readonly(luck),
     seed: readonly(seed),
     factors: readonly(factors),
@@ -432,6 +428,7 @@ export function useLotteryData() {
     setHighLowMode: (m: HighLowMode) => {
       highLowMode.value = m
     },
+    toggleAllowedHighCount,
     setLuck: (v: number) => {
       luck.value = Math.max(0, Math.min(1, v))
     },

@@ -15,6 +15,7 @@ const {
   tiers,
   codesPerPos,
   highLowMode,
+  allowedHighCounts,
   luck,
   seed,
   factors,
@@ -27,6 +28,7 @@ const {
   toggleFactor,
   setCodesPerPos,
   setHighLowMode,
+  toggleAllowedHighCount,
   setLuck,
   reroll,
   setSeed,
@@ -173,6 +175,24 @@ function onMultInput(tier: Tier, event: Event) {
         <button type="button" class="save-btn" @click="saveCurrentSetup">💾 保存当前打法</button>
         <button type="button" class="reset-btn" @click="resetDefaults">↺ 重置默认</button>
       </div>
+    </div>
+
+    <!-- 自选高低配比（仅高低搭配模式下可多选） -->
+    <div v-if="highLowMode === 'balanced_hl'" class="row">
+      <span class="lbl">自选高低配比</span>
+      <div class="factor-pills">
+        <button
+          v-for="hc in [4, 3, 2, 1, 0]"
+          :key="hc"
+          type="button"
+          class="hl-btn mono"
+          :class="{ 'is-on': allowedHighCounts.includes(hc) }"
+          @click="toggleAllowedHighCount(hc)"
+        >
+          {{ allowedHighCounts.includes(hc) ? '✓ ' : '' }}{{ hc }}高{{ 4 - hc }}低
+        </button>
+      </div>
+      <span class="hl-hint">点击自由勾选允许的高低配比（二阶形态算法将按此加权筛选）</span>
     </div>
 
     <!-- 规律/统计因子 -->
@@ -425,6 +445,24 @@ function onMultInput(tier: Tier, event: Event) {
   background: color-mix(in srgb, var(--success) 14%, transparent);
   color: var(--success);
   font-weight: 600;
+}
+.hl-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+}
+.hl-btn.is-on {
+  border-color: color-mix(in srgb, var(--info) 60%, transparent);
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+  color: var(--info);
+  font-weight: 700;
+}
+.hl-hint {
+  font-size: 11px;
+  color: var(--text-muted);
 }
 .luck-range {
   width: 150px;

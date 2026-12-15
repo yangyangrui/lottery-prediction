@@ -14,11 +14,14 @@ const {
   loading,
   errorText,
   tiers,
+  highLowMode,
+  allowedHighCounts,
   unitPrice,
   odds,
   highLowReview,
   nextDetails,
   nextPrediction,
+  toggleAllowedHighCount,
   setUnitPrice,
   refresh,
 } = useLotteryData()
@@ -190,17 +193,88 @@ function money(v: number, sign = false) {
             </div>
           </div>
 
-          <div class="ratio-dist-bar">
-            <span class="muted small">近{{ highLowReview.samplePeriods }}期前四位高低配比分布：</span>
-            <div class="rd-pills mono">
-              <span
-                v-for="r in highLowReview.ratioDist4"
-                :key="r.label"
-                class="rd-pill"
-                :class="{ 'is-major': r.highCount === 2 || r.highCount === 3 }"
-              >
-                {{ r.label }}: <b>{{ r.count }}期</b> ({{ Math.round(r.rate * 100) }}%)
-              </span>
+          <div class="hl-visual-grid">
+            <!-- 左：近 60 期前四位高低配比柱状占比（可直接点击勾选/取消过滤） -->
+            <div class="hl-box">
+              <div class="hl-box-head">
+                <b>近 {{ highLowReview.samplePeriods }} 期前四位高低配比分布</b>
+                <span class="muted small">点击配比卡片可直接加入/移出筛选</span>
+              </div>
+              <div class="ratio-bars">
+                <button
+                  v-for="r in highLowReview.ratioDist4"
+                  :key="r.label"
+                  type="button"
+                  class="rb-row"
+                  :class="{ 'is-selected': highLowMode === 'balanced_hl' && allowedHighCounts.includes(r.highCount) }"
+                  @click="toggleAllowedHighCount(r.highCount)"
+                >
+                  <span class="rb-lbl mono">{{ r.label }}</span>
+                  <div class="rb-track">
+                    <div class="rb-fill" :style="{ width: `${Math.min(100, r.rate * 220)}%` }" />
+                  </div>
+                  <span class="rb-val mono">
+                    <b>{{ r.count }}期</b> ({{ Math.round(r.rate * 100) }}%) · 漏{{ r.currentOmit }}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 右：16 种具体位置高低形态二阶推荐 Top 6 -->
+            <div class="hl-box">
+              <div class="hl-box-head">
+                <b>16 种高低位置形态 · 二阶预测 Top 6</b>
+                <span class="muted small">综合频次 + 形态转移 + 遗漏</span>
+              </div>
+              <div class="pat16-grid mono">
+                <div v-for="(p, idx) in highLowReview.topPatterns16" :key="p.key" class="pat16-card" :class="{ 'is-top': idx < 2 }">
+                  <div class="p16-top">
+                    <span class="p16-chars">
+                      <em v-for="(ch, ci) in p.label.split('')" :key="ci" :class="ch === '高' ? 'gold' : 'cyan'">{{ ch }}</em>
+                    </span>
+                    <span class="p16-score">{{ p.score }}分</span>
+                  </div>
+                  <div class="p16-meta muted">
+                    出{{ p.count }}次 · 漏{{ p.currentOmit }}期
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 近 15 期万/千/百/十 高低走势可视化矩阵 -->
+          <div class="matrix-box">
+            <div class="hl-box-head">
+              <b>近 15 期万 / 千 / 百 / 十 高低概率走势图</b>
+              <span class="muted small">金格 = 落在高概率区(1~5名) · 蓝格 = 落在低概率区(6~10名)</span>
+            </div>
+            <div class="hl-matrix-scroll">
+              <table class="hl-matrix mono">
+                <thead>
+                  <tr>
+                    <th>位\\期</th>
+                    <th v-for="col in highLowReview.recentMatrix" :key="col.period">{{ col.shortPeriod }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(posName, pIdx) in ['万', '千', '百', '十']" :key="posName">
+                    <th>{{ posName }}</th>
+                    <td
+                      v-for="col in highLowReview.recentMatrix"
+                      :key="col.period + posName"
+                      :class="col.flags[pIdx] ? 'cell-high' : 'cell-low'"
+                    >
+                      {{ col.flags[pIdx] ? '高' : '低' }}
+                    </td>
+                  </tr>
+                  <tr class="ratio-sum-row">
+                    <th>比</th>
+                    <td v-for="col in highLowReview.recentMatrix" :key="'r' + col.period">
+                      {{ col.highCount }}:{{ 4 - col.highCount }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
         </section>
@@ -538,31 +612,143 @@ function money(v: number, sign = false) {
 .rp-stat {
   font-size: 11px;
 }
-.ratio-dist-bar {
+.hl-visual-grid {
   margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 10px;
 }
-.rd-pills {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.rd-pill {
-  font-size: 11px;
-  padding: 3px 8px;
-  border-radius: 5px;
+.hl-box,
+.matrix-box {
   background: var(--bg);
   border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
+  border-radius: 8px;
+  padding: 10px 12px;
 }
-.rd-pill.is-major {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--text);
+.matrix-box {
+  margin-top: 10px;
+}
+.hl-box-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.ratio-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rb-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 52px 1fr 116px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface);
+  text-align: left;
+}
+.rb-row.is-selected {
+  border-color: color-mix(in srgb, var(--info) 60%, transparent);
+  background: color-mix(in srgb, var(--info) 10%, var(--surface));
+}
+.rb-lbl {
+  font-size: 12px;
+  font-weight: 700;
+}
+.rb-track {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--inset);
+  overflow: hidden;
+}
+.rb-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent), var(--info));
+}
+.rb-val {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-align: right;
+  white-space: nowrap;
+}
+.pat16-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.pat16-card {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pat16-card.is-top {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.p16-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.p16-chars em {
+  font-style: normal;
+  font-weight: 700;
+  font-size: 13px;
+  margin-right: 2px;
+}
+.p16-score {
+  font-size: 11px;
+  color: var(--success);
+  font-weight: 700;
+}
+.p16-meta {
+  font-size: 10px;
+}
+.hl-matrix-scroll {
+  overflow-x: auto;
+}
+.hl-matrix {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 3px;
+  font-size: 11px;
+  min-width: 480px;
+}
+.hl-matrix th {
+  color: var(--text-muted);
+  font-weight: 600;
+  padding: 4px 2px;
+  text-align: center;
+}
+.hl-matrix td {
+  text-align: center;
+  padding: 4px 2px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+.cell-high {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+.cell-low {
+  background: color-mix(in srgb, var(--info) 18%, transparent);
+  color: var(--info);
+}
+.ratio-sum-row td {
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 10px;
 }
 .combo-head {
   display: flex;
@@ -724,6 +910,9 @@ function money(v: number, sign = false) {
   .pos-grid,
   .rev-pos-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hl-visual-grid {
+    grid-template-columns: 1fr;
   }
   .summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
