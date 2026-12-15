@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import HighLowTrendMatrix from '@/components/HighLowTrendMatrix.vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
@@ -14,9 +15,7 @@ const {
   loading,
   errorText,
   tiers,
-  highLowMode,
   posZones,
-  allowedHighCounts,
   unitPrice,
   odds,
   highLowReview,
@@ -24,7 +23,6 @@ const {
   nextPrediction,
   cyclePosZone,
   applyPatternToZones,
-  toggleAllowedHighCount,
   setUnitPrice,
   refresh,
 } = useLotteryData()
@@ -197,20 +195,17 @@ function money(v: number, sign = false) {
           </div>
 
           <div class="hl-visual-grid">
-            <!-- 左：近 60 期前四位高低配比柱状占比（可直接点击勾选/取消过滤） -->
+            <!-- 左：近 60 期前四位高低配比柱状占比 -->
             <div class="hl-box">
               <div class="hl-box-head">
                 <b>近 {{ highLowReview.samplePeriods }} 期前四位高低配比分布</b>
-                <span class="muted small">点击配比卡片可直接加入/移出筛选</span>
+                <span class="muted small">历史高低配比统计参考</span>
               </div>
               <div class="ratio-bars">
-                <button
+                <div
                   v-for="r in highLowReview.ratioDist4"
                   :key="r.label"
-                  type="button"
                   class="rb-row"
-                  :class="{ 'is-selected': highLowMode === 'balanced_hl' && allowedHighCounts.includes(r.highCount) }"
-                  @click="toggleAllowedHighCount(r.highCount)"
                 >
                   <span class="rb-lbl mono">{{ r.label }}</span>
                   <div class="rb-track">
@@ -219,7 +214,7 @@ function money(v: number, sign = false) {
                   <span class="rb-val mono">
                     <b>{{ r.count }}期</b> ({{ Math.round(r.rate * 100) }}%) · 漏{{ r.currentOmit }}
                   </span>
-                </button>
+                </div>
               </div>
             </div>
 
@@ -253,39 +248,8 @@ function money(v: number, sign = false) {
           </div>
 
           <!-- 近 15 期万/千/百/十 高低走势可视化矩阵 -->
-          <div class="matrix-box">
-            <div class="hl-box-head">
-              <b>近 15 期万 / 千 / 百 / 十 高低概率走势图</b>
-              <span class="muted small">金格 = 落在高概率区(1~5名) · 蓝格 = 落在低概率区(6~10名)</span>
-            </div>
-            <div class="hl-matrix-scroll">
-              <table class="hl-matrix mono">
-                <thead>
-                  <tr>
-                    <th>位\\期</th>
-                    <th v-for="col in highLowReview.recentMatrix" :key="col.period">{{ col.shortPeriod }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(posName, pIdx) in ['万', '千', '百', '十']" :key="posName">
-                    <th>{{ posName }}</th>
-                    <td
-                      v-for="col in highLowReview.recentMatrix"
-                      :key="col.period + posName"
-                      :class="col.flags[pIdx] ? 'cell-high' : 'cell-low'"
-                    >
-                      {{ col.flags[pIdx] ? '高' : '低' }}
-                    </td>
-                  </tr>
-                  <tr class="ratio-sum-row">
-                    <th>比</th>
-                    <td v-for="col in highLowReview.recentMatrix" :key="'r' + col.period">
-                      {{ col.highCount }}:{{ 4 - col.highCount }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+          <div class="mt-matrix">
+            <HighLowTrendMatrix />
           </div>
         </section>
 
@@ -304,10 +268,10 @@ function money(v: number, sign = false) {
                   type="button"
                   class="mini-zone-btn"
                   :class="`is-${posZones[pos]}`"
-                  title="点击切换该位：自动 / 用高 / 用低"
+                  title="点击切换该位：高低混 / 用高 / 用低"
                   @click="cyclePosZone(pos)"
                 >
-                  {{ posZones[pos] === 'high' ? '用高' : posZones[pos] === 'low' ? '用低' : '自动' }}
+                  {{ posZones[pos] === 'high' ? '用高' : posZones[pos] === 'low' ? '用低' : '高低混' }}
                 </button>
               </div>
               <div class="pick-tags mono">
@@ -660,14 +624,13 @@ function money(v: number, sign = false) {
   grid-template-columns: 1.1fr 1fr;
   gap: 10px;
 }
-.hl-box,
-.matrix-box {
+.hl-box {
   background: var(--bg);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 10px 12px;
 }
-.matrix-box {
+.mt-matrix {
   margin-top: 10px;
 }
 .hl-box-head {
@@ -759,41 +722,6 @@ function money(v: number, sign = false) {
   font-weight: 700;
 }
 .p16-meta {
-  font-size: 10px;
-}
-.hl-matrix-scroll {
-  overflow-x: auto;
-}
-.hl-matrix {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 3px;
-  font-size: 11px;
-  min-width: 480px;
-}
-.hl-matrix th {
-  color: var(--text-muted);
-  font-weight: 600;
-  padding: 4px 2px;
-  text-align: center;
-}
-.hl-matrix td {
-  text-align: center;
-  padding: 4px 2px;
-  border-radius: 4px;
-  font-weight: 700;
-}
-.cell-high {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-  color: var(--accent);
-}
-.cell-low {
-  background: color-mix(in srgb, var(--info) 18%, transparent);
-  color: var(--info);
-}
-.ratio-sum-row td {
-  color: var(--text-secondary);
-  font-weight: 500;
   font-size: 10px;
 }
 .combo-head {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import HighLowTrendMatrix from '@/components/HighLowTrendMatrix.vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
@@ -15,6 +16,7 @@ const {
   unitPrice,
   odds,
   bankroll,
+  highLowReview,
   nextPrediction,
   nextRandomLines,
   simReport,
@@ -228,6 +230,11 @@ function pct(r: number, sign = false) {
               />
             </label>
           </div>
+        </section>
+
+        <!-- 近 15 期万/千/百/十 高低概率走势图（可直接点左侧位名切换用高/用低/混） -->
+        <section v-if="highLowReview" class="card matrix-card">
+          <HighLowTrendMatrix />
         </section>
 
         <div v-if="loading && !simReport" class="loading-box">正在运行混合打法历史对比…</div>
@@ -617,6 +624,9 @@ function pct(r: number, sign = false) {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.matrix-card {
+  padding: 10px 12px;
 }
 .param-row {
   display: flex;

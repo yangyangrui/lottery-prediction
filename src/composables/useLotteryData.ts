@@ -419,6 +419,10 @@ function applyPatternToZones(key: string) {
   posZones.value = next
 }
 
+function setAllPosZones(pref: PosZonePref) {
+  posZones.value = [pref, pref, pref, pref, pref]
+}
+
 function resetPosZones() {
   posZones.value = [...DEFAULT_POS_ZONES]
 }
@@ -482,6 +486,7 @@ export function useLotteryData() {
       highLowMode.value = m
     },
     setPosZone,
+    setAllPosZones,
     cyclePosZone,
     applyPatternToZones,
     resetPosZones,

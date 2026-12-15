@@ -5,10 +5,8 @@ import { useLotteryData } from '@/composables/useLotteryData'
 import {
   ALL_TIERS,
   FIVE_POSITIONS,
-  HIGH_LOW_LABELS,
   TIER_NAMES,
   type FactorSwitches,
-  type HighLowMode,
   type PosZonePref,
   type Tier,
 } from '@/utils/fourDigitEngine'
@@ -16,9 +14,7 @@ import {
 const {
   tiers,
   codesPerPos,
-  highLowMode,
   posZones,
-  allowedHighCounts,
   luck,
   seed,
   factors,
@@ -30,10 +26,8 @@ const {
   applyPreset,
   toggleFactor,
   setCodesPerPos,
-  setHighLowMode,
+  setAllPosZones,
   cyclePosZone,
-  resetPosZones,
-  toggleAllowedHighCount,
   setLuck,
   reroll,
   setSeed,
@@ -47,7 +41,7 @@ const saveTip = ref('')
 function zoneText(z: PosZonePref): string {
   if (z === 'high') return '用高'
   if (z === 'low') return '用低'
-  return '自动'
+  return '高低混'
 }
 
 function saveCurrentSetup() {
@@ -70,8 +64,6 @@ const FACTOR_ITEMS: Array<{ key: keyof FactorSwitches; label: string; tip: strin
   { key: 'omissionRevert', label: '欠出遗漏', tip: '45期欠出均值回归 + 5~20期黄金遗漏回补' },
   { key: 'patternFilter', label: '形态过滤(和跨AC)', tip: '剔除豹子、极端和值与低AC废号' },
 ]
-
-const hasManualFront4 = computed(() => posZones.value.slice(0, 4).some((z) => z !== 'auto'))
 
 const totalPerPeriod = computed(() =>
   ALL_TIERS.reduce((sum, t) => sum + (tiers.value[t].enabled ? tiers.value[t].count : 0), 0),
@@ -171,18 +163,6 @@ function onMultInput(tier: Tier, event: Event) {
           核心{{ n }}码
         </button>
       </div>
-      <div class="seg" title="决定核心号是只取高概率，还是高概率+低概率混搭">
-        <button
-          v-for="m in ['balanced_hl', 'high_only', 'low_focus'] as HighLowMode[]"
-          :key="m"
-          type="button"
-          class="seg-btn"
-          :class="{ 'is-on': highLowMode === m }"
-          @click="setHighLowMode(m)"
-        >
-          {{ HIGH_LOW_LABELS[m].split('(')[0] }}
-        </button>
-      </div>
       <div class="right-actions">
         <span v-if="saveTip" class="save-tip">{{ saveTip }}</span>
         <button type="button" class="save-btn" @click="saveCurrentSetup">💾 保存当前打法</button>
@@ -190,7 +170,7 @@ function onMultInput(tier: Tier, event: Event) {
       </div>
     </div>
 
-    <!-- 逐位独立高低设定（万/千/百/十/个 每一位可单独切换：自动 -> 用高 -> 用低） -->
+    <!-- 逐位独立高低设定（万/千/百/十/个 每一位可单独切换：高低混 -> 用高 -> 用低） -->
     <div class="row">
       <span class="lbl">逐位高低设定</span>
       <div class="factor-pills">
@@ -200,42 +180,16 @@ function onMultInput(tier: Tier, event: Event) {
           type="button"
           class="zone-btn mono"
           :class="`is-${posZones[idx]}`"
-          title="点击切换该位：自动 -> 用高(1~5名) -> 用低(6~10名)"
+          title="点击切换该位：高低混 -> 用高(1~5名) -> 用低(6~10名)"
           @click="cyclePosZone(idx)"
         >
           {{ posName }}:{{ zoneText(posZones[idx]) }}
         </button>
-        <button
-          v-if="posZones.some((z) => z !== 'auto')"
-          type="button"
-          class="scan-more-btn"
-          @click="resetPosZones"
-        >
-          全部恢复自动
-        </button>
+        <button type="button" class="scan-more-btn" @click="setAllPosZones('high')">全用高</button>
+        <button type="button" class="scan-more-btn" @click="setAllPosZones('low')">全用低</button>
+        <button type="button" class="scan-more-btn" @click="setAllPosZones('auto')">全高低混</button>
       </div>
-      <span class="hl-hint">点某一位可单独强制用高(1~5名)或用低(6~10名)，方便先定前三位再测第四位</span>
-    </div>
-
-    <!-- 自选高低配比（仅高低搭配模式且未手动锁定逐位时生效） -->
-    <div v-if="highLowMode === 'balanced_hl'" class="row" :class="{ 'is-overridden': hasManualFront4 }">
-      <span class="lbl">自选高低配比</span>
-      <div class="factor-pills">
-        <button
-          v-for="hc in [4, 3, 2, 1, 0]"
-          :key="hc"
-          type="button"
-          class="hl-btn mono"
-          :class="{ 'is-on': allowedHighCounts.includes(hc) }"
-          :disabled="hasManualFront4"
-          @click="toggleAllowedHighCount(hc)"
-        >
-          {{ allowedHighCounts.includes(hc) ? '✓ ' : '' }}{{ hc }}高{{ 4 - hc }}低
-        </button>
-      </div>
-      <span class="hl-hint">
-        {{ hasManualFront4 ? '已由上方「逐位高低设定」接管，不再冲突（点全部恢复自动后此行生效）' : '点击自由勾选允许的高低配比（二阶形态算法将按此加权筛选）' }}
-      </span>
+      <span class="hl-hint">每位独立点选：用高(1~5名) / 用低(6~10名) / 高低混，也可直接点下方走势图左侧位置名切换</span>
     </div>
 
     <!-- 规律/统计因子 -->
@@ -489,20 +443,6 @@ function onMultInput(tier: Tier, event: Event) {
   color: var(--success);
   font-weight: 600;
 }
-.hl-btn {
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text-muted);
-}
-.hl-btn.is-on {
-  border-color: color-mix(in srgb, var(--info) 60%, transparent);
-  background: color-mix(in srgb, var(--info) 16%, transparent);
-  color: var(--info);
-  font-weight: 700;
-}
 .zone-btn {
   padding: 4px 10px;
   border-radius: 6px;
@@ -525,9 +465,6 @@ function onMultInput(tier: Tier, event: Event) {
 .hl-hint {
   font-size: 11px;
   color: var(--text-muted);
-}
-.is-overridden {
-  opacity: 0.45;
 }
 .luck-range {
   width: 150px;

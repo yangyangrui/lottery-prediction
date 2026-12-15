@@ -419,12 +419,7 @@ function sampleTierLines(
   const highSets = [0, 1, 2, 3, 4].map(
     (pos) => new Set(details[pos].ranked.slice(0, 5).map((x) => x.digit)),
   )
-  // 若用户已手动锁定前四位的高低设定，则不再用全局 allowedHighCounts 冲突惩罚
   const hasManualFront4 = settings.posZones?.slice(0, 4).some((z) => z !== 'auto') ?? false
-  const allowedSet =
-    !hasManualFront4 && settings.highLowMode === 'balanced_hl' && settings.allowedHighCounts.length > 0
-      ? new Set(settings.allowedHighCounts)
-      : null
 
   // 为每个模板计算“当期动态偏好分”：luck === 0 时严格纯确定性，绝不混入随机噪声
   const templateBias = templates.map((tpl) => {
@@ -484,8 +479,8 @@ function sampleTierLines(
 
       let baseScore = scoreCombo(pat, details, settings.factors.patternFilter)
 
-      // 二阶高低形态加权与用户自选配比过滤
-      if (settings.highLowMode === 'balanced_hl' && hlStats) {
+      // 未手动逐位锁定时，结合历史高低分布给混合形态轻微加权
+      if (!hasManualFront4 && hlStats) {
         let highCnt = 0
         for (let i = 0; i < tpl.length; i += 1) {
           if (highSets[tpl[i]].has(combo[i])) highCnt += 1
@@ -495,18 +490,9 @@ function sampleTierLines(
           const pPat = hlStats.patternProbs.get(hlKey) ?? 1 / 16
           const pRat = hlStats.ratioProbs[highCnt] ?? 0.2
           baseScore += 0.55 * Math.log(pPat + EPS) + 0.45 * Math.log(pRat + EPS)
-          if (allowedSet && !allowedSet.has(highCnt)) baseScore -= 3.2
         } else if (tier === 3) {
-          // 3字定按比例映射到前四位高低个数区间
-          const mappedHigh = highCnt
-          if (allowedSet && !allowedSet.has(mappedHigh) && !allowedSet.has(mappedHigh + 1)) {
-            baseScore -= 1.8
-          }
           if (highCnt === 1 || highCnt === 2) baseScore += 0.22
         } else if (tier === 2) {
-          // 2字定：若用户只选 4高0低 则偏向2高；只选 0高4低 偏向0高；否则1高1低略优
-          if (allowedSet && !allowedSet.has(4) && highCnt === 2) baseScore -= 0.12
-          if (allowedSet && !allowedSet.has(0) && highCnt === 0) baseScore -= 0.12
           if (highCnt === 1) baseScore += 0.16
         }
       }
@@ -543,7 +529,6 @@ export function buildMixedPrediction(
   hlStats?: CausalHighLowStats,
 ): MixedPrediction {
   const n = Math.max(3, Math.min(5, Math.trunc(settings.codesPerPos)))
-  const mode = settings.highLowMode ?? 'balanced_hl'
   const recentHighRates = hlStats?.posHighRates
 
   const corePicks: number[][] = []
@@ -563,19 +548,10 @@ export function buildMixedPrediction(
     } else if (zonePref === 'low') {
       // 该位置手动指定：只取低概率区(6~10名)
       hCount = 0
-    } else if (mode === 'balanced_hl') {
-      const allowed = settings.allowedHighCounts
-      const targetHighShare =
-        allowed.length > 0
-          ? allowed.reduce((a, b) => a + b, 0) / (allowed.length * 4)
-          : (recentHighRates?.[pos] ?? 0.5)
-      if (targetHighShare >= 0.85) hCount = n
-      else if (targetHighShare <= 0.15) hCount = Math.min(1, n)
-      else {
-        hCount = Math.max(1, Math.min(n - 1, Math.round(n * targetHighShare)))
-      }
-    } else if (mode === 'low_focus') {
-      hCount = 1
+    } else {
+      // 高低混：按该位近期高区命中比例在高低区各取一部分
+      const targetHighShare = recentHighRates?.[pos] ?? 0.5
+      hCount = Math.max(1, Math.min(n - 1, Math.round(n * targetHighShare)))
     }
     const lCount = n - hCount
     const pickedH = highZone.slice(0, hCount)
