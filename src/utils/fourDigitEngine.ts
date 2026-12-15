@@ -7,6 +7,11 @@ export type FivePositionLabel = (typeof FIVE_POSITIONS)[number]
 export type Tier = 2 | 3 | 4 | 5
 /** 选号高低概率搭配模式 */
 export type HighLowMode = 'high_only' | 'balanced_hl' | 'low_focus'
+/** 单位置独立高低设定：auto=跟随全局模式，high=只用高概率(1~5名)，low=只用低概率(6~10名) */
+export type PosZonePref = 'auto' | 'high' | 'low'
+export type PosZonePrefs = readonly [PosZonePref, PosZonePref, PosZonePref, PosZonePref, PosZonePref]
+
+export const DEFAULT_POS_ZONES: PosZonePrefs = ['auto', 'auto', 'auto', 'auto', 'auto']
 
 export const HIGH_LOW_LABELS: Record<HighLowMode, string> = {
   high_only: '纯高概率(前N名)',
@@ -51,9 +56,11 @@ export interface MixedSettings {
   codesPerPos: number
   /** 高低概率选号搭配模式 */
   highLowMode: HighLowMode
-  /** 用户自选允许的高低配比（前四位高概率个数 0..4，如 [2, 3] 表示只保留 2高2低 和 3高1低；空数组表示自动按统计） */
+  /** 各位独立高低设定（万千百十个）：优先级高于全局模式，方便逐位单独测试 */
+  posZones: PosZonePrefs
+  /** 用户自选允许的高低配比（前四位高概率个数 0..4） */
   allowedHighCounts: number[]
-  /** 运气与每期变化度 (0~1)：越高每期选位和组合变化越丰富 */
+  /** 运气与每期变化度 (0~1) */
   luck: number
   /** 摇一摇种子 */
   seed: number
@@ -541,10 +548,16 @@ export function buildMixedPrediction(
     const rankedDigits = details[pos].ranked.map((x) => x.digit)
     const highZone = rankedDigits.slice(0, 5)
     const lowZone = rankedDigits.slice(5, 10)
+    const zonePref = settings.posZones?.[pos] ?? 'auto'
 
     let hCount = n
-    if (mode === 'balanced_hl') {
-      // 若用户自选了高低配比，按自选配比的均值调整每位置高/低配额；否则按历史高区命中率自适应
+    if (zonePref === 'high') {
+      // 该位置手动指定：只取高概率区(1~5名)
+      hCount = n
+    } else if (zonePref === 'low') {
+      // 该位置手动指定：只取低概率区(6~10名)
+      hCount = 0
+    } else if (mode === 'balanced_hl') {
       const allowed = settings.allowedHighCounts
       const targetHighShare =
         allowed.length > 0

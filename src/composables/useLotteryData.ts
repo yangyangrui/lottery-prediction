@@ -10,12 +10,15 @@ import {
   computeCausalHighLowStats,
   computePositionDetails,
   DEFAULT_FACTORS,
+  DEFAULT_POS_ZONES,
   DEFAULT_TIERS,
   findWinningSeedsForDraw,
   type FactorSwitches,
   type HighLowMode,
   type MixedSettings,
   type PositionDetail,
+  type PosZonePref,
+  type PosZonePrefs,
   type Tier,
   type TierBudget,
   type WinningSeedHit,
@@ -39,6 +42,7 @@ interface PersistedSettings {
   tiers: Record<Tier, TierBudget>
   codesPerPos: number
   highLowMode: HighLowMode
+  posZones: PosZonePrefs
   allowedHighCounts: number[]
   luck: number
   seed: number
@@ -80,6 +84,14 @@ const highLowMode = shallowRef<HighLowMode>(
     ? saved.highLowMode
     : 'balanced_hl',
 )
+const posZones = shallowRef<PosZonePrefs>(
+  Array.isArray(saved.posZones) && saved.posZones.length === 5
+    ? ([0, 1, 2, 3, 4].map((i) => {
+        const v = saved.posZones?.[i]
+        return v === 'high' || v === 'low' || v === 'auto' ? v : 'auto'
+      }) as unknown as PosZonePrefs)
+    : [...DEFAULT_POS_ZONES],
+)
 const allowedHighCounts = shallowRef<number[]>(
   Array.isArray(saved.allowedHighCounts) && saved.allowedHighCounts.length > 0
     ? saved.allowedHighCounts.filter((x) => Number.isInteger(x) && x >= 0 && x <= 4)
@@ -116,6 +128,7 @@ function persistNow() {
       tiers: tiers.value,
       codesPerPos: codesPerPos.value,
       highLowMode: highLowMode.value,
+      posZones: posZones.value,
       allowedHighCounts: allowedHighCounts.value,
       luck: luck.value,
       seed: seed.value,
@@ -133,7 +146,7 @@ function persistNow() {
 }
 
 watch(
-  [tiers, codesPerPos, highLowMode, allowedHighCounts, luck, seed, factors, evalWeeks, unitPrice, odds, bankroll],
+  [tiers, codesPerPos, highLowMode, posZones, allowedHighCounts, luck, seed, factors, evalWeeks, unitPrice, odds, bankroll],
   () => {
     persistNow()
   },
@@ -215,6 +228,7 @@ const settings = computed<MixedSettings>(() => ({
   tiers: tiers.value,
   codesPerPos: codesPerPos.value,
   highLowMode: highLowMode.value,
+  posZones: posZones.value,
   allowedHighCounts: allowedHighCounts.value,
   luck: luck.value,
   seed: seed.value,
@@ -372,10 +386,40 @@ function toggleAllowedHighCount(hc: number) {
   allowedHighCounts.value = [...curr].sort((a, b) => b - a)
 }
 
+function setPosZone(posIndex: number, pref: PosZonePref) {
+  if (posIndex < 0 || posIndex > 4) return
+  const next = [...posZones.value] as [PosZonePref, PosZonePref, PosZonePref, PosZonePref, PosZonePref]
+  next[posIndex] = pref
+  posZones.value = next
+}
+
+function cyclePosZone(posIndex: number) {
+  const curr = posZones.value[posIndex] ?? 'auto'
+  const next: PosZonePref = curr === 'auto' ? 'high' : curr === 'high' ? 'low' : 'auto'
+  setPosZone(posIndex, next)
+}
+
+function applyPatternToZones(key: string) {
+  if (key.length < 4) return
+  const next: [PosZonePref, PosZonePref, PosZonePref, PosZonePref, PosZonePref] = [
+    key[0] === 'H' ? 'high' : 'low',
+    key[1] === 'H' ? 'high' : 'low',
+    key[2] === 'H' ? 'high' : 'low',
+    key[3] === 'H' ? 'high' : 'low',
+    posZones.value[4],
+  ]
+  posZones.value = next
+}
+
+function resetPosZones() {
+  posZones.value = [...DEFAULT_POS_ZONES]
+}
+
 function resetDefaults() {
   tiers.value = cloneTiers(DEFAULT_TIERS)
   codesPerPos.value = 4
   highLowMode.value = 'balanced_hl'
+  posZones.value = [...DEFAULT_POS_ZONES]
   allowedHighCounts.value = [1, 2, 3]
   luck.value = 1
   seed.value = 2
@@ -398,6 +442,7 @@ export function useLotteryData() {
     tiers: readonly(tiers),
     codesPerPos: readonly(codesPerPos),
     highLowMode: readonly(highLowMode),
+    posZones: readonly(posZones),
     allowedHighCounts: readonly(allowedHighCounts),
     luck: readonly(luck),
     seed: readonly(seed),
@@ -428,6 +473,10 @@ export function useLotteryData() {
     setHighLowMode: (m: HighLowMode) => {
       highLowMode.value = m
     },
+    setPosZone,
+    cyclePosZone,
+    applyPatternToZones,
+    resetPosZones,
     toggleAllowedHighCount,
     setLuck: (v: number) => {
       luck.value = Math.max(0, Math.min(1, v))

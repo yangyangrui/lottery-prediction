@@ -15,12 +15,15 @@ const {
   errorText,
   tiers,
   highLowMode,
+  posZones,
   allowedHighCounts,
   unitPrice,
   odds,
   highLowReview,
   nextDetails,
   nextPrediction,
+  cyclePosZone,
+  applyPatternToZones,
   toggleAllowedHighCount,
   setUnitPrice,
   refresh,
@@ -220,14 +223,21 @@ function money(v: number, sign = false) {
               </div>
             </div>
 
-            <!-- 右：16 种具体位置高低形态二阶推荐 Top 6 -->
+            <!-- 右：16 种具体位置高低形态二阶推荐 Top 6（点击直接套用到万千百十） -->
             <div class="hl-box">
               <div class="hl-box-head">
                 <b>16 种高低位置形态 · 二阶预测 Top 6</b>
-                <span class="muted small">综合频次 + 形态转移 + 遗漏</span>
+                <span class="muted small">点击某形态可直接套用到万千百十</span>
               </div>
               <div class="pat16-grid mono">
-                <div v-for="(p, idx) in highLowReview.topPatterns16" :key="p.key" class="pat16-card" :class="{ 'is-top': idx < 2 }">
+                <button
+                  v-for="(p, idx) in highLowReview.topPatterns16"
+                  :key="p.key"
+                  type="button"
+                  class="pat16-card"
+                  :class="{ 'is-top': idx < 2 }"
+                  @click="applyPatternToZones(p.key)"
+                >
                   <div class="p16-top">
                     <span class="p16-chars">
                       <em v-for="(ch, ci) in p.label.split('')" :key="ci" :class="ch === '高' ? 'gold' : 'cyan'">{{ ch }}</em>
@@ -237,7 +247,7 @@ function money(v: number, sign = false) {
                   <div class="p16-meta muted">
                     出{{ p.count }}次 · 漏{{ p.currentOmit }}期
                   </div>
-                </div>
+                </button>
               </div>
             </div>
           </div>
@@ -288,7 +298,18 @@ function money(v: number, sign = false) {
             :class="{ 'is-off': pos === 4 && !tiers[5].enabled }"
           >
             <div class="pos-head">
-              <b>{{ FIVE_POSITIONS[pos] }}位</b>
+              <div class="pos-title-wrap">
+                <b>{{ FIVE_POSITIONS[pos] }}位</b>
+                <button
+                  type="button"
+                  class="mini-zone-btn"
+                  :class="`is-${posZones[pos]}`"
+                  title="点击切换该位：自动 / 用高 / 用低"
+                  @click="cyclePosZone(pos)"
+                >
+                  {{ posZones[pos] === 'high' ? '用高' : posZones[pos] === 'low' ? '用低' : '自动' }}
+                </button>
+              </div>
               <div class="pick-tags mono">
                 <span v-if="nextPrediction.highPicks[pos].length > 0" class="gold">
                   高 {{ nextPrediction.highPicks[pos].join('') }}
@@ -501,6 +522,27 @@ function money(v: number, sign = false) {
   align-items: center;
   margin-bottom: 8px;
 }
+.pos-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.mini-zone-btn {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+}
+.mini-zone-btn.is-high {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.mini-zone-btn.is-low {
+  border-color: var(--info);
+  color: var(--info);
+}
 .bars {
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
@@ -692,6 +734,10 @@ function money(v: number, sign = false) {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  text-align: left;
+}
+.pat16-card:hover {
+  border-color: var(--info);
 }
 .pat16-card.is-top {
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);

@@ -4,10 +4,12 @@ import { computed, ref } from 'vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import {
   ALL_TIERS,
+  FIVE_POSITIONS,
   HIGH_LOW_LABELS,
   TIER_NAMES,
   type FactorSwitches,
   type HighLowMode,
+  type PosZonePref,
   type Tier,
 } from '@/utils/fourDigitEngine'
 
@@ -15,6 +17,7 @@ const {
   tiers,
   codesPerPos,
   highLowMode,
+  posZones,
   allowedHighCounts,
   luck,
   seed,
@@ -28,6 +31,8 @@ const {
   toggleFactor,
   setCodesPerPos,
   setHighLowMode,
+  cyclePosZone,
+  resetPosZones,
   toggleAllowedHighCount,
   setLuck,
   reroll,
@@ -38,6 +43,12 @@ const {
 } = useLotteryData()
 
 const saveTip = ref('')
+
+function zoneText(z: PosZonePref): string {
+  if (z === 'high') return '用高'
+  if (z === 'low') return '用低'
+  return '自动'
+}
 
 function saveCurrentSetup() {
   const ok = persistNow()
@@ -175,6 +186,33 @@ function onMultInput(tier: Tier, event: Event) {
         <button type="button" class="save-btn" @click="saveCurrentSetup">💾 保存当前打法</button>
         <button type="button" class="reset-btn" @click="resetDefaults">↺ 重置默认</button>
       </div>
+    </div>
+
+    <!-- 逐位独立高低设定（万/千/百/十/个 每一位可单独切换：自动 -> 用高 -> 用低） -->
+    <div class="row">
+      <span class="lbl">逐位高低设定</span>
+      <div class="factor-pills">
+        <button
+          v-for="(posName, idx) in FIVE_POSITIONS"
+          :key="posName"
+          type="button"
+          class="zone-btn mono"
+          :class="`is-${posZones[idx]}`"
+          title="点击切换该位：自动 -> 用高(1~5名) -> 用低(6~10名)"
+          @click="cyclePosZone(idx)"
+        >
+          {{ posName }}:{{ zoneText(posZones[idx]) }}
+        </button>
+        <button
+          v-if="posZones.some((z) => z !== 'auto')"
+          type="button"
+          class="scan-more-btn"
+          @click="resetPosZones"
+        >
+          全部恢复自动
+        </button>
+      </div>
+      <span class="hl-hint">点某一位可单独强制用高(1~5名)或用低(6~10名)，方便先定前三位再测第四位</span>
     </div>
 
     <!-- 自选高低配比（仅高低搭配模式下可多选） -->
@@ -459,6 +497,25 @@ function onMultInput(tier: Tier, event: Event) {
   background: color-mix(in srgb, var(--info) 16%, transparent);
   color: var(--info);
   font-weight: 700;
+}
+.zone-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+}
+.zone-btn.is-high {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.zone-btn.is-low {
+  border-color: color-mix(in srgb, var(--info) 65%, transparent);
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+  color: var(--info);
 }
 .hl-hint {
   font-size: 11px;
