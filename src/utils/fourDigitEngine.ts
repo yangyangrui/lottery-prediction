@@ -5,6 +5,14 @@ export const FIVE_POSITIONS = ['万', '千', '百', '十', '个'] as const
 export type FourPositionLabel = (typeof FOUR_POSITIONS)[number]
 export type FivePositionLabel = (typeof FIVE_POSITIONS)[number]
 export type Tier = 2 | 3 | 4 | 5
+/** 选号高低概率搭配模式 */
+export type HighLowMode = 'high_only' | 'balanced_hl' | 'low_focus'
+
+export const HIGH_LOW_LABELS: Record<HighLowMode, string> = {
+  high_only: '纯高概率(前N名)',
+  balanced_hl: '高低搭配(高+低混选)',
+  low_focus: '偏低概率(防冷反选)',
+}
 
 export const ALL_TIERS: readonly Tier[] = [2, 3, 4, 5] as const
 export const TIER_NAMES: Record<Tier, string> = {
@@ -41,6 +49,8 @@ export interface MixedSettings {
   tiers: Record<Tier, TierBudget>
   /** 每位先用纯算法整理出的核心候选号个数 (3 / 4 / 5) */
   codesPerPos: number
+  /** 高低概率选号搭配模式 */
+  highLowMode: HighLowMode
   /** 运气与每期变化度 (0~1)：越高每期选位和组合变化越丰富 */
   luck: number
   /** 摇一摇种子 */
@@ -84,8 +94,12 @@ export interface PositionedBetLine {
 
 export interface MixedPrediction {
   targetPeriod: string
-  /** 各位纯算法整理出的核心候选号 */
+  /** 各位整理出的候选号（可能包含高概率+低概率） */
   corePicks: number[][]
+  /** 各位里来自高概率区(前5名)的入选号 */
+  highPicks: number[][]
+  /** 各位里来自低概率区(后5名)的入选号 */
+  lowPicks: number[][]
   /** 按档位分组的最终注单 */
   byTier: Record<Tier, PositionedBetLine[]>
   /** 合并后的全部注单 */
@@ -94,6 +108,32 @@ export interface MixedPrediction {
   /** 当期动态选中的主要定位概览 */
   focusSummary: string
   summaryLabel: string
+}
+
+/** 上期开奖号 vs 开奖前算法概率排名的逐位复盘 */
+export interface PrevDrawPosComparison {
+  posIndex: number
+  label: FivePositionLabel
+  actualDigit: number
+  /** 在上期开奖前 10 个数字里的概率排名 (1=最高概率, 10=最低概率) */
+  rank: number
+  prob: number
+  zone: '高概率(1~5名)' | '低概率(6~10名)'
+  /** 最近 30 期该位置落在高概率区的次数 */
+  recentHighHits: number
+  recentTotal: number
+}
+
+export interface HighLowHistoryReview {
+  prevPeriod: string
+  prevDay: string
+  prevDigits: readonly [number, number, number, number, number]
+  positions: PrevDrawPosComparison[]
+  /** 上期前四位高低配比，如 "2高2低" */
+  prevRatio4: string
+  /** 最近 30 期前四位高低配比分布（4高0低 .. 0高4低） */
+  ratioDist4: Array<{ label: string; highCount: number; count: number; rate: number }>
+  samplePeriods: number
 }
 
 export interface BacktestRow {
@@ -408,18 +448,51 @@ function sampleTierLines(
 }
 
 /**
- * 核心入口：生成当期混合打法方案（2/3/4/5字定自由组合，每期动态选位 + 池内抽样）
+ * 核心入口：生成当期混合打法方案（2/3/4/5字定自由组合，支持纯高/高低搭配/偏低反选）
  */
 export function buildMixedPrediction(
   details: PositionDetail[],
   settings: MixedSettings,
   targetPeriod: string,
+  /** 可选：最近 30 期各位置高概率区命中率（0~1），用于高低搭配模式自适应调整高低比例 */
+  recentHighRates?: number[],
 ): MixedPrediction {
   const n = Math.max(3, Math.min(5, Math.trunc(settings.codesPerPos)))
-  // 第一步：纯算法整理各位核心候选号（按概率降序）
-  const corePicks: number[][] = [0, 1, 2, 3, 4].map((pos) =>
-    details[pos].ranked.slice(0, n).map((x) => x.digit),
-  )
+  const mode = settings.highLowMode ?? 'balanced_hl'
+
+  const corePicks: number[][] = []
+  const highPicks: number[][] = []
+  const lowPicks: number[][] = []
+
+  for (let pos = 0; pos < 5; pos += 1) {
+    const rankedDigits = details[pos].ranked.map((x) => x.digit)
+    const highZone = rankedDigits.slice(0, 5) // 排名前5（高概率区）
+    const lowZone = rankedDigits.slice(5, 10) // 排名后5（低概率区：6~10名）
+
+    let hCount = n
+    if (mode === 'balanced_hl') {
+      // 默认高低搭配：若 n=3 -> 2高1低；n=4 -> 2高2低或3高1低；n=5 -> 3高2低
+      // 结合最近 30 期该位置实际高区命中率微调：若近期高区偏少，多配1个低概率号
+      const hr = recentHighRates?.[pos] ?? 0.5
+      if (n === 3) hCount = hr >= 0.52 ? 2 : 1
+      else if (n === 4) hCount = hr >= 0.53 ? 3 : 2
+      else hCount = hr >= 0.55 ? 3 : 2
+    } else if (mode === 'low_focus') {
+      // 偏低概率反选：主要从 6~10 名取，留 1 个高概率防热
+      hCount = 1
+    }
+    const lCount = n - hCount
+    const pickedH = highZone.slice(0, hCount)
+    // 低概率区优先取排名靠后的冷端 + 中低端交替（如第10名、第6名、第9名）
+    const lowOrdered = [lowZone[4], lowZone[0], lowZone[3], lowZone[1], lowZone[2]].filter(
+      (d): d is number => d !== undefined,
+    )
+    const pickedL = lowOrdered.slice(0, lCount)
+
+    highPicks.push(pickedH)
+    lowPicks.push(pickedL)
+    corePicks.push([...pickedH, ...pickedL])
+  }
 
   const byTier: Record<Tier, PositionedBetLine[]> = { 2: [], 3: [], 4: [], 5: [] }
   for (const t of ALL_TIERS) {
@@ -448,6 +521,8 @@ export function buildMixedPrediction(
   return {
     targetPeriod,
     corePicks,
+    highPicks,
+    lowPicks,
     byTier,
     lines,
     totalCombos: lines.length,
@@ -517,8 +592,9 @@ export function buildBacktestRow(
   details: PositionDetail[],
   settings: MixedSettings,
   target: PlwRecord,
+  recentHighRates?: number[],
 ): BacktestRow {
-  const model = buildMixedPrediction(details, settings, target.period)
+  const model = buildMixedPrediction(details, settings, target.period, recentHighRates)
   const counts: Record<Tier, number> = {
     2: model.byTier[2].length,
     3: model.byTier[3].length,
@@ -541,6 +617,80 @@ export function buildBacktestRow(
   }
 }
 
+/**
+ * 统计上期开奖 vs 开奖前算法高低概率排名，以及近 30 期高低概率区真实命中分布
+ */
+export function buildHighLowReview(
+  chronological: PlwRecord[],
+  detailsByT: Map<number, PositionDetail[]>,
+  windowSize = 30,
+): HighLowHistoryReview | null {
+  const len = chronological.length
+  if (len < 2) return null
+  const lastIdx = len - 1
+  const lastRec = chronological[lastIdx]
+  const lastDet = detailsByT.get(lastIdx)
+  if (!lastDet) return null
+
+  const startIdx = Math.max(0, len - windowSize)
+  const posHighCounts = [0, 0, 0, 0, 0]
+  const ratioCounts = [0, 0, 0, 0, 0] // index = highCount in 0..4
+  let validPeriods = 0
+
+  for (let t = startIdx; t < len; t += 1) {
+    const det = detailsByT.get(t)
+    if (!det) continue
+    validPeriods += 1
+    const rec = chronological[t]
+    let highIn4 = 0
+    for (let pos = 0; pos < 5; pos += 1) {
+      const rankIdx = det[pos].ranked.findIndex((x) => x.digit === rec.digits[pos])
+      if (rankIdx >= 0 && rankIdx < 5) {
+        posHighCounts[pos] += 1
+        if (pos < 4) highIn4 += 1
+      }
+    }
+    ratioCounts[highIn4] += 1
+  }
+
+  let prevHighIn4 = 0
+  const positions: PrevDrawPosComparison[] = [0, 1, 2, 3, 4].map((pos) => {
+    const actualDigit = lastRec.digits[pos]
+    const rankIdx = lastDet[pos].ranked.findIndex((x) => x.digit === actualDigit)
+    const rank = rankIdx >= 0 ? rankIdx + 1 : 10
+    const isHigh = rank <= 5
+    if (pos < 4 && isHigh) prevHighIn4 += 1
+    return {
+      posIndex: pos,
+      label: FIVE_POSITIONS[pos],
+      actualDigit,
+      rank,
+      prob: lastDet[pos].probs[actualDigit] ?? 0.1,
+      zone: isHigh ? '高概率(1~5名)' : '低概率(6~10名)',
+      recentHighHits: posHighCounts[pos],
+      recentTotal: validPeriods,
+    }
+  })
+
+  const denom = Math.max(1, validPeriods)
+  const ratioDist4 = [4, 3, 2, 1, 0].map((hc) => ({
+    label: `${hc}高${4 - hc}低`,
+    highCount: hc,
+    count: ratioCounts[hc],
+    rate: ratioCounts[hc] / denom,
+  }))
+
+  return {
+    prevPeriod: lastRec.period,
+    prevDay: lastRec.day,
+    prevDigits: lastRec.digits,
+    positions,
+    prevRatio4: `${prevHighIn4}高${4 - prevHighIn4}低`,
+    ratioDist4,
+    samplePeriods: validPeriods,
+  }
+}
+
 export interface WinningSeedHit {
   seed: number
   bestTier: Tier
@@ -549,20 +699,26 @@ export interface WinningSeedHit {
 }
 
 /**
- * 在最近一期已开奖记录上扫描种子 1..maxSeed，找出当期命中的种子（大奖优先）
+ * 在最近一期已开奖记录上扫描种子 1..maxSeed，找出当期命中的种子（大奖优先），同时返回总命中种子数
  */
 export function findWinningSeedsForDraw(
   detailsBeforeDraw: PositionDetail[],
   settings: MixedSettings,
   draw: PlwRecord,
   maxSeed = 200,
-  limit = 10,
-): WinningSeedHit[] {
+  limit = 24,
+  recentHighRates?: number[],
+): { totalFound: number; hits: WinningSeedHit[] } {
   const hits: WinningSeedHit[] = []
   const actual5 = draw.digits
 
   for (let s = 1; s <= maxSeed; s += 1) {
-    const pred = buildMixedPrediction(detailsBeforeDraw, { ...settings, seed: s }, draw.period)
+    const pred = buildMixedPrediction(
+      detailsBeforeDraw,
+      { ...settings, seed: s },
+      draw.period,
+      recentHighRates,
+    )
     const matched = pred.lines.filter((l) => isLineHit(l, actual5))
     if (matched.length === 0) continue
 
@@ -579,5 +735,5 @@ export function findWinningSeedsForDraw(
   }
 
   hits.sort((a, b) => b.bestTier - a.bestTier || b.hitCount - a.hitCount || a.seed - b.seed)
-  return hits.slice(0, limit)
+  return { totalFound: hits.length, hits: hits.slice(0, limit) }
 }

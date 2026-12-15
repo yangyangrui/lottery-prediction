@@ -2,11 +2,19 @@
 import { computed, ref } from 'vue'
 
 import { useLotteryData } from '@/composables/useLotteryData'
-import { ALL_TIERS, TIER_NAMES, type FactorSwitches, type Tier } from '@/utils/fourDigitEngine'
+import {
+  ALL_TIERS,
+  HIGH_LOW_LABELS,
+  TIER_NAMES,
+  type FactorSwitches,
+  type HighLowMode,
+  type Tier,
+} from '@/utils/fourDigitEngine'
 
 const {
   tiers,
   codesPerPos,
+  highLowMode,
   luck,
   seed,
   factors,
@@ -18,6 +26,7 @@ const {
   applyPreset,
   toggleFactor,
   setCodesPerPos,
+  setHighLowMode,
   setLuck,
   reroll,
   setSeed,
@@ -141,10 +150,22 @@ function onMultInput(tier: Tier, event: Event) {
           type="button"
           class="seg-btn"
           :class="{ 'is-on': codesPerPos === n }"
-          title="先用纯算法整理出每位前N个核心号再做组合"
+          title="每位选出N个候选号组成核心池"
           @click="setCodesPerPos(n)"
         >
           核心{{ n }}码
+        </button>
+      </div>
+      <div class="seg" title="决定核心号是只取高概率，还是高概率+低概率混搭">
+        <button
+          v-for="m in ['balanced_hl', 'high_only', 'low_focus'] as HighLowMode[]"
+          :key="m"
+          type="button"
+          class="seg-btn"
+          :class="{ 'is-on': highLowMode === m }"
+          @click="setHighLowMode(m)"
+        >
+          {{ HIGH_LOW_LABELS[m].split('(')[0] }}
         </button>
       </div>
       <div class="right-actions">
@@ -189,6 +210,9 @@ function onMultInput(tier: Tier, event: Event) {
     <div v-if="latestWinningSeeds.period" class="row seed-hits-row">
       <span class="lbl">上期({{ latestWinningSeeds.period }})命中种子</span>
       <div v-if="latestWinningSeeds.hits.length > 0" class="seed-chips">
+        <span class="seed-count-meta">
+          扫1~{{ latestWinningSeeds.maxSeed }}共中 <b>{{ latestWinningSeeds.totalFound }}</b> 个（展示前{{ latestWinningSeeds.hits.length }}个）：
+        </span>
         <button
           v-for="item in latestWinningSeeds.hits"
           :key="item.seed"
@@ -445,6 +469,10 @@ function onMultInput(tier: Tier, event: Event) {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.seed-count-meta {
+  font-size: 11px;
+  color: var(--text-muted);
 }
 .seed-hit-chip {
   display: inline-flex;

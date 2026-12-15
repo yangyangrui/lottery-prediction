@@ -16,6 +16,7 @@ const {
   tiers,
   unitPrice,
   odds,
+  highLowReview,
   nextDetails,
   nextPrediction,
   setUnitPrice,
@@ -54,8 +55,12 @@ const copyText = computed(() => {
   return nextPrediction.value.lines.map(fmtCode).join(sep)
 })
 
-function isCore(pos: number, d: number) {
-  return nextPrediction.value?.corePicks[pos].includes(d) ?? false
+function isHighPick(pos: number, d: number) {
+  return nextPrediction.value?.highPicks[pos].includes(d) ?? false
+}
+
+function isLowPick(pos: number, d: number) {
+  return nextPrediction.value?.lowPicks[pos].includes(d) ?? false
 }
 
 function maxProb(pos: number) {
@@ -156,7 +161,51 @@ function money(v: number, sign = false) {
       <div v-if="loading && !nextPrediction" class="loading-box">正在计算各位核心池并生成混合方案…</div>
 
       <template v-if="nextPrediction && nextDetails">
-        <!-- 5 个位置核心号分布 -->
+        <!-- 上期高低概率复盘对照 + 近30期高低配比统计 -->
+        <section v-if="highLowReview" class="card review-card">
+          <div class="rev-head">
+            <div>
+              <h3 class="h3 mb-0">
+                上期（第 {{ highLowReview.prevPeriod }} 期）高低概率复盘对照
+                <span class="rev-ratio-pill mono">前四位：{{ highLowReview.prevRatio4 }}</span>
+              </h3>
+              <p class="muted small mt-2">
+                对比上期开奖号在「开奖前」的算法概率排名（1~5名为高概率区，6~10名为低概率区），下方同步展示近 {{ highLowReview.samplePeriods }} 期前四位真实高低配比。
+              </p>
+            </div>
+          </div>
+
+          <div class="rev-pos-grid">
+            <div v-for="item in highLowReview.positions" :key="item.label" class="rev-pos-box">
+              <div class="rp-top">
+                <b>{{ item.label }}位</b>
+                <span class="rp-ball mono">{{ item.actualDigit }}</span>
+              </div>
+              <div class="rp-rank mono" :class="item.rank <= 5 ? 'gold' : 'cyan'">
+                开奖前排第 {{ item.rank }} 名 · {{ item.rank <= 5 ? '高概率' : '低概率' }}
+              </div>
+              <div class="rp-stat muted">
+                近{{ item.recentTotal }}期高区出 {{ item.recentHighHits }} 次 ({{ Math.round((item.recentHighHits / Math.max(1, item.recentTotal)) * 100) }}%)
+              </div>
+            </div>
+          </div>
+
+          <div class="ratio-dist-bar">
+            <span class="muted small">近{{ highLowReview.samplePeriods }}期前四位高低配比分布：</span>
+            <div class="rd-pills mono">
+              <span
+                v-for="r in highLowReview.ratioDist4"
+                :key="r.label"
+                class="rd-pill"
+                :class="{ 'is-major': r.highCount === 2 || r.highCount === 3 }"
+              >
+                {{ r.label }}: <b>{{ r.count }}期</b> ({{ Math.round(r.rate * 100) }}%)
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5 个位置核心号分布（区分金色=高概率入选，蓝色=低概率搭配入选） -->
         <section class="pos-grid">
           <div
             v-for="(det, pos) in nextDetails"
@@ -166,7 +215,14 @@ function money(v: number, sign = false) {
           >
             <div class="pos-head">
               <b>{{ FIVE_POSITIONS[pos] }}位</b>
-              <span class="gold small mono">核心 {{ nextPrediction.corePicks[pos].join(' ') }}</span>
+              <div class="pick-tags mono">
+                <span v-if="nextPrediction.highPicks[pos].length > 0" class="gold">
+                  高 {{ nextPrediction.highPicks[pos].join('') }}
+                </span>
+                <span v-if="nextPrediction.lowPicks[pos].length > 0" class="cyan">
+                  低 {{ nextPrediction.lowPicks[pos].join('') }}
+                </span>
+              </div>
             </div>
             <div class="bars">
               <div v-for="d in 10" :key="d - 1" class="bar-col">
@@ -174,11 +230,22 @@ function money(v: number, sign = false) {
                 <div class="track">
                   <div
                     class="fill"
-                    :class="{ 'is-pick': isCore(pos, d - 1) }"
+                    :class="{
+                      'is-pick-high': isHighPick(pos, d - 1),
+                      'is-pick-low': isLowPick(pos, d - 1),
+                    }"
                     :style="{ height: `${(det.probs[d - 1] / maxProb(pos)) * 100}%` }"
                   />
                 </div>
-                <span class="digit mono" :class="{ 'is-pick': isCore(pos, d - 1) }">{{ d - 1 }}</span>
+                <span
+                  class="digit mono"
+                  :class="{
+                    'is-pick-high': isHighPick(pos, d - 1),
+                    'is-pick-low': isLowPick(pos, d - 1),
+                  }"
+                >
+                  {{ d - 1 }}
+                </span>
               </div>
             </div>
           </div>
@@ -392,16 +459,110 @@ function money(v: number, sign = false) {
   background: #30363d;
   border-radius: 3px 3px 0 0;
 }
-.fill.is-pick {
+.fill.is-pick-high {
   background: var(--accent);
+}
+.fill.is-pick-low {
+  background: var(--info);
 }
 .digit {
   font-size: 12px;
   font-weight: 700;
   color: var(--text-secondary);
 }
-.digit.is-pick {
+.digit.is-pick-high {
   color: var(--accent);
+}
+.digit.is-pick-low {
+  color: var(--info);
+}
+.pick-tags {
+  display: inline-flex;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.cyan {
+  color: var(--info);
+}
+.mb-0 {
+  margin-bottom: 0;
+}
+.mt-2 {
+  margin: 4px 0 0;
+}
+.rev-ratio-pill {
+  margin-left: 8px;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+  color: var(--info);
+}
+.rev-pos-grid {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.rev-pos-box {
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rp-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+.rp-ball {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  background: var(--accent);
+  color: #111;
+}
+.rp-rank {
+  font-size: 12px;
+  font-weight: 700;
+}
+.rp-stat {
+  font-size: 11px;
+}
+.ratio-dist-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rd-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rd-pill {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.rd-pill.is-major {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
 }
 .combo-head {
   display: flex;
@@ -560,7 +721,8 @@ function money(v: number, sign = false) {
   color: var(--danger);
 }
 @media (max-width: 900px) {
-  .pos-grid {
+  .pos-grid,
+  .rev-pos-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .summary {

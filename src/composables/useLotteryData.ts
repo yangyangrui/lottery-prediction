@@ -4,6 +4,7 @@ import { fetchRecentPlwHistory, type PlwRecord } from '@/api/history'
 import { runFlatWeeklySim, type OddsTable } from '@/utils/betSimulator'
 import {
   buildBacktestRow,
+  buildHighLowReview,
   buildMixedPrediction,
   buildRandomMixedLines,
   computePositionDetails,
@@ -11,6 +12,7 @@ import {
   DEFAULT_TIERS,
   findWinningSeedsForDraw,
   type FactorSwitches,
+  type HighLowMode,
   type MixedSettings,
   type PositionDetail,
   type Tier,
@@ -35,6 +37,7 @@ function cloneTiers(src: Record<Tier, Partial<TierBudget>>): Record<Tier, TierBu
 interface PersistedSettings {
   tiers: Record<Tier, TierBudget>
   codesPerPos: number
+  highLowMode: HighLowMode
   luck: number
   seed: number
   factors: FactorSwitches
@@ -70,6 +73,11 @@ const codesPerPos = shallowRef(
     ? saved.codesPerPos
     : 4,
 )
+const highLowMode = shallowRef<HighLowMode>(
+  saved.highLowMode === 'high_only' || saved.highLowMode === 'balanced_hl' || saved.highLowMode === 'low_focus'
+    ? saved.highLowMode
+    : 'balanced_hl',
+)
 const luck = shallowRef(
   typeof saved.luck === 'number' && saved.luck >= 0 && saved.luck <= 1 ? saved.luck : 1,
 )
@@ -100,6 +108,7 @@ function persistNow() {
     const payload: PersistedSettings = {
       tiers: tiers.value,
       codesPerPos: codesPerPos.value,
+      highLowMode: highLowMode.value,
       luck: luck.value,
       seed: seed.value,
       factors: factors.value,
@@ -116,7 +125,7 @@ function persistNow() {
 }
 
 watch(
-  [tiers, codesPerPos, luck, seed, factors, evalWeeks, unitPrice, odds, bankroll],
+  [tiers, codesPerPos, highLowMode, luck, seed, factors, evalWeeks, unitPrice, odds, bankroll],
   () => {
     persistNow()
   },
@@ -197,10 +206,34 @@ const detailsByT = computed(() => {
 const settings = computed<MixedSettings>(() => ({
   tiers: tiers.value,
   codesPerPos: codesPerPos.value,
+  highLowMode: highLowMode.value,
   luck: luck.value,
   seed: seed.value,
   factors: factors.value,
 }))
+
+/** 计算时刻 t 之前最近 30 期各位置高概率区(前5名)命中率（严格无未来函数） */
+function causalHighRatesBefore(t: number): number[] {
+  const chrono = chronological.value
+  const map = detailsByT.value
+  const start = Math.max(0, t - 30)
+  const hits = [0, 0, 0, 0, 0]
+  let total = 0
+  for (let i = start; i < t; i += 1) {
+    const det = map.get(i)
+    if (!det) continue
+    total += 1
+    const rec = chrono[i]
+    for (let pos = 0; pos < 5; pos += 1) {
+      const rankIdx = det[pos].ranked.findIndex((x) => x.digit === rec.digits[pos])
+      if (rankIdx >= 0 && rankIdx < 5) hits[pos] += 1
+    }
+  }
+  if (total === 0) return [0.5, 0.5, 0.5, 0.5, 0.5]
+  return hits.map((h) => h / total)
+}
+
+const highLowReview = computed(() => buildHighLowReview(chronological.value, detailsByT.value, 30))
 
 const nextDetails = computed(() => detailsByT.value.get(chronological.value.length) ?? null)
 
@@ -209,7 +242,7 @@ const nextPrediction = computed(() => {
   const last = latestRecord.value
   if (!det || !last) return null
   const target = last.nextPeriod || nextPeriodString(last.period)
-  return buildMixedPrediction(det, settings.value, target)
+  return buildMixedPrediction(det, settings.value, target, causalHighRatesBefore(chronological.value.length))
 })
 
 const nextRandomLines = computed(() => {
@@ -233,24 +266,44 @@ const backtestRows = computed(() => {
   for (let t = from; t < len; t += 1) {
     const det = detailsByT.value.get(t)
     if (!det) continue
-    rows.push(buildBacktestRow(det, settings.value, chrono[t]))
+    rows.push(buildBacktestRow(det, settings.value, chrono[t], causalHighRatesBefore(t)))
   }
   return rows
 })
 
 const latestSeedScanLimit = shallowRef(200)
 
-const latestWinningSeeds = computed<{ period: string; maxSeed: number; hits: WinningSeedHit[] }>(() => {
+const latestWinningSeeds = computed<{
+  period: string
+  maxSeed: number
+  totalFound: number
+  hits: WinningSeedHit[]
+}>(() => {
   const chrono = chronological.value
   const last = latestRecord.value
-  if (!last || chrono.length < 30) return { period: '', maxSeed: latestSeedScanLimit.value, hits: [] }
+  if (!last || chrono.length < 30) {
+    return { period: '', maxSeed: latestSeedScanLimit.value, totalFound: 0, hits: [] }
+  }
   const det = detailsByT.value.get(chrono.length - 1)
-  if (!det) return { period: last.period, maxSeed: latestSeedScanLimit.value, hits: [] }
-  const cap = tiers.value[5].enabled && tiers.value[5].count > 0 ? Math.min(latestSeedScanLimit.value, 120) : latestSeedScanLimit.value
+  if (!det) return { period: last.period, maxSeed: latestSeedScanLimit.value, totalFound: 0, hits: [] }
+  const cap =
+    tiers.value[5].enabled && tiers.value[5].count > 0
+      ? Math.min(latestSeedScanLimit.value, 120)
+      : latestSeedScanLimit.value
+  const displayLimit = cap >= 500 ? 36 : 24
+  const found = findWinningSeedsForDraw(
+    det,
+    settings.value,
+    last,
+    cap,
+    displayLimit,
+    causalHighRatesBefore(chrono.length - 1),
+  )
   return {
     period: last.period,
     maxSeed: cap,
-    hits: findWinningSeedsForDraw(det, settings.value, last, cap, 10),
+    totalFound: found.totalFound,
+    hits: found.hits,
   }
 })
 
@@ -328,6 +381,7 @@ const useFiveDigitCode = computed(() => tiers.value[5].enabled && tiers.value[5]
 function resetDefaults() {
   tiers.value = cloneTiers(DEFAULT_TIERS)
   codesPerPos.value = 4
+  highLowMode.value = 'balanced_hl'
   luck.value = 1
   seed.value = 2
   factors.value = { ...DEFAULT_FACTORS }
@@ -348,6 +402,7 @@ export function useLotteryData() {
     errorText: readonly(errorText),
     tiers: readonly(tiers),
     codesPerPos: readonly(codesPerPos),
+    highLowMode: readonly(highLowMode),
     luck: readonly(luck),
     seed: readonly(seed),
     factors: readonly(factors),
@@ -357,6 +412,7 @@ export function useLotteryData() {
     unitPrice: readonly(unitPrice),
     odds: readonly(odds),
     bankroll: readonly(bankroll),
+    highLowReview,
     nextDetails,
     nextPrediction,
     nextRandomLines,
@@ -372,6 +428,9 @@ export function useLotteryData() {
     resetDefaults,
     setCodesPerPos: (n: number) => {
       if (n >= 3 && n <= 5) codesPerPos.value = n
+    },
+    setHighLowMode: (m: HighLowMode) => {
+      highLowMode.value = m
     },
     setLuck: (v: number) => {
       luck.value = Math.max(0, Math.min(1, v))
