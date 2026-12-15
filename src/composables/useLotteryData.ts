@@ -495,7 +495,17 @@ export function useLotteryData() {
       luck.value = Math.max(0, Math.min(1, v))
     },
     reroll: () => {
-      seed.value += 1
+      let next = seed.value
+      for (let i = 0; i < 5 && next === seed.value; i += 1) {
+        if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+          const buf = new Uint32Array(1)
+          crypto.getRandomValues(buf)
+          next = (buf[0] % 999999) + 1
+        } else {
+          next = Math.floor(Math.random() * 999999) + 1
+        }
+      }
+      seed.value = next
     },
     setSeed: (s: number) => {
       const safe = Math.max(1, Math.min(999999, Math.trunc(s || 1)))
