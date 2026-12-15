@@ -4,6 +4,7 @@ import { fetchRecentPlwHistory, type PlwRecord } from '@/api/history'
 import { runFlatWeeklySim, type OddsTable } from '@/utils/betSimulator'
 import {
   buildBacktestRow,
+  buildDailyRecommendation,
   buildHighLowReview,
   buildMixedPrediction,
   buildRandomMixedLines,
@@ -13,6 +14,7 @@ import {
   DEFAULT_POS_ZONES,
   DEFAULT_TIERS,
   findWinningSeedsForDraw,
+  MAX_SEED,
   type FactorSwitches,
   type HighLowMode,
   type MixedSettings,
@@ -102,7 +104,7 @@ const luck = shallowRef(
 )
 const seed = shallowRef(
   typeof saved.seed === 'number' && Number.isFinite(saved.seed) && saved.seed >= 1
-    ? Math.trunc(saved.seed)
+    ? ((Math.trunc(saved.seed) - 1) % MAX_SEED) + 1
     : 2,
 )
 const factors = shallowRef<FactorSwitches>(
@@ -254,6 +256,15 @@ const nextPrediction = computed(() => {
   const target = last.nextPeriod || nextPeriodString(last.period)
   const hlStats = computeCausalHighLowStats(chronological.value, detailsByT.value, chronological.value.length, 60)
   return buildMixedPrediction(det, settings.value, target, hlStats)
+})
+
+const dailyRecommendation = computed(() => {
+  const det = nextDetails.value
+  const last = latestRecord.value
+  if (!det || !last) return null
+  const target = last.nextPeriod || nextPeriodString(last.period)
+  const hlStats = computeCausalHighLowStats(chronological.value, detailsByT.value, chronological.value.length, 60)
+  return buildDailyRecommendation(det, highLowReview.value, target, hlStats)
 })
 
 const nextRandomLines = computed(() => {
@@ -427,6 +438,18 @@ function resetPosZones() {
   posZones.value = [...DEFAULT_POS_ZONES]
 }
 
+function applyDailyRecommendation() {
+  const rec = dailyRecommendation.value
+  if (!rec) return
+  tiers.value = cloneTiers(rec.settings.tiers)
+  codesPerPos.value = rec.settings.codesPerPos
+  posZones.value = [...rec.settings.posZones]
+  factors.value = { ...rec.settings.factors }
+  luck.value = rec.settings.luck
+  seed.value = rec.settings.seed
+  persistNow()
+}
+
 function resetDefaults() {
   tiers.value = cloneTiers(DEFAULT_TIERS)
   codesPerPos.value = 4
@@ -466,6 +489,7 @@ export function useLotteryData() {
     odds: readonly(odds),
     bankroll: readonly(bankroll),
     highLowReview,
+    dailyRecommendation,
     nextDetails,
     nextPrediction,
     nextRandomLines,
@@ -476,6 +500,7 @@ export function useLotteryData() {
     setTierCount,
     setTierMult,
     applyPreset,
+    applyDailyRecommendation,
     toggleFactor,
     persistNow,
     resetDefaults,
@@ -500,15 +525,15 @@ export function useLotteryData() {
         if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
           const buf = new Uint32Array(1)
           crypto.getRandomValues(buf)
-          next = (buf[0] % 999999) + 1
+          next = (buf[0] % MAX_SEED) + 1
         } else {
-          next = Math.floor(Math.random() * 999999) + 1
+          next = Math.floor(Math.random() * MAX_SEED) + 1
         }
       }
       seed.value = next
     },
     setSeed: (s: number) => {
-      const safe = Math.max(1, Math.min(999999, Math.trunc(s || 1)))
+      const safe = Math.max(1, Math.min(MAX_SEED, Math.trunc(s || 1)))
       seed.value = safe
     },
     expandSeedScan: () => {

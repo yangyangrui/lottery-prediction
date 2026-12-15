@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import DailyRecommendCard from '@/components/DailyRecommendCard.vue'
 import HighLowTrendMatrix from '@/components/HighLowTrendMatrix.vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
@@ -181,6 +182,8 @@ function pct(r: number, sign = false) {
       </div>
 
       <template v-if="viewMode === 'weekly'">
+        <DailyRecommendCard />
+
         <section class="card param-card">
           <PlaySetup />
 

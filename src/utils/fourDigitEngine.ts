@@ -920,6 +920,75 @@ export function buildHighLowReview(
   }
 }
 
+export const MAX_SEED = 500
+
+export interface DailyRecommendation {
+  targetPeriod: string
+  settings: MixedSettings
+  prediction: MixedPrediction
+  patternLabel: string
+  patternScore: number
+  reason: string
+}
+
+/**
+ * 基于当期开奖前的近 60 期走势，自动生成一套省心的「今日固定参考方案」：
+ * - 逐位高低：采用 16 种位置形态二阶评分 Top 1
+ * - 配比：二字定12注(打底回血) + 三字定6注(中档博奖) + 四字定2注(轻仓防漏) = 20注
+ * - 参数：核心4码 + 全走势因子 + 30% 温和动态换位 + 按当期期号哈希出的 1~500 固定种子
+ */
+export function buildDailyRecommendation(
+  details: PositionDetail[],
+  review: HighLowHistoryReview | null,
+  targetPeriod: string,
+  hlStats?: CausalHighLowStats,
+): DailyRecommendation {
+  const topPat = review?.topPatterns16[0]
+  const posZones: PosZonePrefs =
+    topPat && topPat.key.length >= 4
+      ? [
+          topPat.key[0] === 'H' ? 'high' : 'low',
+          topPat.key[1] === 'H' ? 'high' : 'low',
+          topPat.key[2] === 'H' ? 'high' : 'low',
+          topPat.key[3] === 'H' ? 'high' : 'low',
+          'auto',
+        ]
+      : [...DEFAULT_POS_ZONES]
+
+  const dailySeed = (hashStr(`daily-rec|${targetPeriod}`) % MAX_SEED) + 1
+  const settings: MixedSettings = {
+    tiers: {
+      2: { enabled: true, count: 12, mult: 1 },
+      3: { enabled: true, count: 6, mult: 1 },
+      4: { enabled: true, count: 2, mult: 1 },
+      5: { enabled: false, count: 0, mult: 1 },
+    },
+    codesPerPos: 4,
+    highLowMode: 'balanced_hl',
+    posZones,
+    allowedHighCounts: [1, 2, 3],
+    luck: 0.3,
+    seed: dailySeed,
+    factors: { ...DEFAULT_FACTORS },
+  }
+
+  const prediction = buildMixedPrediction(details, settings, targetPeriod, hlStats)
+  const patternLabel = topPat?.label ?? '高低混'
+  const patternScore = topPat?.score ?? 0
+  const reason = topPat
+    ? `近60期二阶形态 Top1「${topPat.label}」（${topPat.score}分，出${topPat.count}次·漏${topPat.currentOmit}期）+ 核心4码 + 30%动态换位`
+    : '高低混 + 核心4码 + 30%动态换位'
+
+  return {
+    targetPeriod,
+    settings,
+    prediction,
+    patternLabel,
+    patternScore,
+    reason,
+  }
+}
+
 export interface WinningSeedHit {
   seed: number
   bestTier: Tier

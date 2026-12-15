@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import DailyRecommendCard from '@/components/DailyRecommendCard.vue'
 import HighLowTrendMatrix from '@/components/HighLowTrendMatrix.vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
@@ -131,6 +132,8 @@ function money(v: number, sign = false) {
         <span>{{ errorText }}</span>
         <button type="button" class="chip-btn" @click="refresh">重试</button>
       </div>
+
+      <DailyRecommendCard />
 
       <section class="card">
         <h3 class="h3">混合打法设置（每期动态切换定位 + 组合池内抽样）</h3>

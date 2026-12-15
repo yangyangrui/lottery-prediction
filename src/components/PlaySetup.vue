@@ -216,11 +216,11 @@ function onMultInput(tier: Tier, event: Event) {
       <input v-model.number="luckPct" type="range" min="0" max="100" step="5" class="luck-range" />
       <span class="luck-val mono">{{ luckPct }}%</span>
       <span class="luck-txt">{{ luckLabel }}</span>
-      <label class="seed-field">
+      <label class="seed-field" title="种子范围 1~500，与下方上期扫描区间对齐">
         <span>种子#</span>
-        <input v-model.number="seedModel" type="number" min="1" max="999999" step="1" class="field-input seed-in" />
+        <input v-model.number="seedModel" type="number" min="1" max="500" step="1" class="field-input seed-in" />
       </label>
-      <button type="button" class="shake-btn" @click="reroll">🎲 摇一摇</button>
+      <button type="button" class="shake-btn" title="在 1~500 之间随机摇一个新种子" @click="reroll">🎲 摇一摇</button>
     </div>
 
     <!-- 最新已开奖期命中的种子码（大奖优先） -->
