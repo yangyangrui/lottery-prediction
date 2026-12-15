@@ -64,12 +64,14 @@ const seedModel = computed({
 })
 
 const FACTOR_ITEMS: Array<{ key: keyof FactorSwitches; label: string; tip: string }> = [
+  { key: 'diagonalNeighbor', label: '斜连/邻重走势', tip: '实测最稳走势特征：重号、±1邻号、3→4→5斜连码' },
+  { key: 'amplitude', label: '走势振幅', tip: '按近60期相邻两期跳动幅度 |下期-上期| 走势分布打分' },
+  { key: 'markov', label: '马尔可夫转移', tip: '上期数字到下期数字的同位/跨位历史转移概率' },
   { key: 'omissionRevert', label: '欠出遗漏', tip: '45期欠出均值回归 + 5~20期黄金遗漏回补' },
-  { key: 'markov', label: '马尔可夫转移', tip: '上期数字到下期数字的同位/跨位转移概率' },
-  { key: 'diagonalNeighbor', label: '斜连/邻重', tip: '民间走势规律：重号、±1邻号、3→4→5斜连码' },
-  { key: 'mirrorPair', label: '对码/合10', tip: '民间对码(0-5/1-6/2-7/3-8/4-9)与合10码' },
   { key: 'patternFilter', label: '形态过滤(和跨AC)', tip: '剔除豹子、极端和值与低AC废号' },
 ]
+
+const hasManualFront4 = computed(() => posZones.value.slice(0, 4).some((z) => z !== 'auto'))
 
 const totalPerPeriod = computed(() =>
   ALL_TIERS.reduce((sum, t) => sum + (tiers.value[t].enabled ? tiers.value[t].count : 0), 0),
@@ -215,8 +217,8 @@ function onMultInput(tier: Tier, event: Event) {
       <span class="hl-hint">点某一位可单独强制用高(1~5名)或用低(6~10名)，方便先定前三位再测第四位</span>
     </div>
 
-    <!-- 自选高低配比（仅高低搭配模式下可多选） -->
-    <div v-if="highLowMode === 'balanced_hl'" class="row">
+    <!-- 自选高低配比（仅高低搭配模式且未手动锁定逐位时生效） -->
+    <div v-if="highLowMode === 'balanced_hl'" class="row" :class="{ 'is-overridden': hasManualFront4 }">
       <span class="lbl">自选高低配比</span>
       <div class="factor-pills">
         <button
@@ -225,12 +227,15 @@ function onMultInput(tier: Tier, event: Event) {
           type="button"
           class="hl-btn mono"
           :class="{ 'is-on': allowedHighCounts.includes(hc) }"
+          :disabled="hasManualFront4"
           @click="toggleAllowedHighCount(hc)"
         >
           {{ allowedHighCounts.includes(hc) ? '✓ ' : '' }}{{ hc }}高{{ 4 - hc }}低
         </button>
       </div>
-      <span class="hl-hint">点击自由勾选允许的高低配比（二阶形态算法将按此加权筛选）</span>
+      <span class="hl-hint">
+        {{ hasManualFront4 ? '已由上方「逐位高低设定」接管，不再冲突（点全部恢复自动后此行生效）' : '点击自由勾选允许的高低配比（二阶形态算法将按此加权筛选）' }}
+      </span>
     </div>
 
     <!-- 规律/统计因子 -->
@@ -520,6 +525,9 @@ function onMultInput(tier: Tier, event: Event) {
 .hl-hint {
   font-size: 11px;
   color: var(--text-muted);
+}
+.is-overridden {
+  opacity: 0.45;
 }
 .luck-range {
   width: 150px;

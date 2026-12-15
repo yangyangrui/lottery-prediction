@@ -106,12 +106,20 @@ const seed = shallowRef(
     : 2,
 )
 const factors = shallowRef<FactorSwitches>(
-  saved.factors ? { ...DEFAULT_FACTORS, ...saved.factors } : { ...DEFAULT_FACTORS },
+  saved.factors
+    ? {
+        diagonalNeighbor: saved.factors.diagonalNeighbor ?? DEFAULT_FACTORS.diagonalNeighbor,
+        amplitude: saved.factors.amplitude ?? DEFAULT_FACTORS.amplitude,
+        markov: saved.factors.markov ?? DEFAULT_FACTORS.markov,
+        omissionRevert: saved.factors.omissionRevert ?? DEFAULT_FACTORS.omissionRevert,
+        patternFilter: saved.factors.patternFilter ?? DEFAULT_FACTORS.patternFilter,
+      }
+    : { ...DEFAULT_FACTORS },
 )
 const evalWeeks = shallowRef(
   typeof saved.evalWeeks === 'number' && saved.evalWeeks >= 1 && saved.evalWeeks <= 35
     ? Math.trunc(saved.evalWeeks)
-    : 1,
+    : 3,
 )
 const unitPrice = shallowRef(
   typeof saved.unitPrice === 'number' && saved.unitPrice > 0 ? saved.unitPrice : 1,

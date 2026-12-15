@@ -28,18 +28,23 @@ export const TIER_NAMES: Record<Tier, string> = {
 }
 
 export interface FactorSwitches {
-  omissionRevert: boolean
-  markov: boolean
+  /** 民间/走势：斜连码(3->4->5) + 重号/±1邻号 */
   diagonalNeighbor: boolean
-  mirrorPair: boolean
+  /** 走势振幅：统计近60期相邻两期跳动幅度 |X_t - X_{t-1}| 分布 */
+  amplitude: boolean
+  /** 同位/跨位马尔可夫状态转移 */
+  markov: boolean
+  /** 45期欠出均值回归 + 5~20期黄金遗漏回补 */
+  omissionRevert: boolean
+  /** 组合形态过滤：去豹子、黄金和值/跨度/AC */
   patternFilter: boolean
 }
 
 export const DEFAULT_FACTORS: FactorSwitches = {
-  omissionRevert: true,
-  markov: true,
   diagonalNeighbor: true,
-  mirrorPair: true,
+  amplitude: true,
+  markov: true,
+  omissionRevert: true,
   patternFilter: true,
 }
 
@@ -80,7 +85,7 @@ export interface DigitInfo {
   score: number
   omit: number
   cnt45: number
-  tag: '欠出回补' | '斜连邻重' | '对码信号' | '转移强' | '常态'
+  tag: '欠出回补' | '斜连邻重' | '振幅契合' | '转移强' | '常态'
 }
 
 export interface PositionDetail {
@@ -303,19 +308,19 @@ function computePosDetail(train: PlwRecord[], pos: number, factors: FactorSwitch
   }
   const pDiag = norm(diagRaw)
 
-  const mirrorRaw = new Array<number>(10).fill(0.085)
-  if (n >= 1) {
-    mirrorRaw[(prev1 + 5) % 10] += 0.18
-    mirrorRaw[(10 - prev1) % 10] += 0.11
-    if (n >= 2) mirrorRaw[(prev1 + prev2) % 10] += 0.08
+  // 4. 走势振幅分布：统计近 60 期相邻两期振幅 |X_t - X_{t-1}| 的真实走势
+  const ampCnt = new Array<number>(10).fill(0.5)
+  const ampStart = Math.max(1, n - 60)
+  for (let i = ampStart; i < n; i += 1) {
+    ampCnt[Math.abs(s[i] - s[i - 1])] += 1
   }
-  const pMirror = norm(mirrorRaw)
+  const pAmp = norm(Array.from({ length: 10 }, (_, d) => ampCnt[Math.abs(d - prev1)]))
 
   const active: Array<{ w: number; dist: number[] }> = []
-  if (factors.omissionRevert) active.push({ w: 0.38, dist: pRev })
-  if (factors.markov) active.push({ w: 0.26, dist: pMarkov })
-  if (factors.diagonalNeighbor) active.push({ w: 0.2, dist: pDiag })
-  if (factors.mirrorPair) active.push({ w: 0.16, dist: pMirror })
+  if (factors.diagonalNeighbor) active.push({ w: 0.30, dist: pDiag })
+  if (factors.amplitude) active.push({ w: 0.25, dist: pAmp })
+  if (factors.markov) active.push({ w: 0.25, dist: pMarkov })
+  if (factors.omissionRevert) active.push({ w: 0.20, dist: pRev })
 
   let probs: number[]
   if (active.length === 0) {
@@ -334,9 +339,9 @@ function computePosDetail(train: PlwRecord[], pos: number, factors: FactorSwitch
     .map((prob, d) => {
       let tag: DigitInfo['tag'] = '常态'
       if (factors.diagonalNeighbor && pDiag[d] >= 0.15) tag = '斜连邻重'
-      else if (factors.mirrorPair && pMirror[d] >= 0.15) tag = '对码信号'
-      else if (factors.omissionRevert && (cnt45[d] <= 3 || (omit[d] >= 6 && omit[d] <= 20))) tag = '欠出回补'
+      else if (factors.amplitude && pAmp[d] >= 0.13) tag = '振幅契合'
       else if (factors.markov && pMarkov[d] >= 0.12) tag = '转移强'
+      else if (factors.omissionRevert && (cnt45[d] <= 3 || (omit[d] >= 6 && omit[d] <= 20))) tag = '欠出回补'
       return { digit: d, prob, score: Math.round((prob / maxP) * 100), omit: omit[d], cnt45: cnt45[d], tag }
     })
     .sort((a, b) => b.prob - a.prob || a.digit - b.digit)
@@ -414,19 +419,20 @@ function sampleTierLines(
   const highSets = [0, 1, 2, 3, 4].map(
     (pos) => new Set(details[pos].ranked.slice(0, 5).map((x) => x.digit)),
   )
+  // 若用户已手动锁定前四位的高低设定，则不再用全局 allowedHighCounts 冲突惩罚
+  const hasManualFront4 = settings.posZones?.slice(0, 4).some((z) => z !== 'auto') ?? false
   const allowedSet =
-    settings.highLowMode === 'balanced_hl' && settings.allowedHighCounts.length > 0
+    !hasManualFront4 && settings.highLowMode === 'balanced_hl' && settings.allowedHighCounts.length > 0
       ? new Set(settings.allowedHighCounts)
       : null
 
-  // 为每个模板计算“当期动态偏好分”：核心号集中度 + 运气扰动，让每期自动切换不同定位组合
+  // 为每个模板计算“当期动态偏好分”：luck === 0 时严格纯确定性，绝不混入随机噪声
   const templateBias = templates.map((tpl) => {
     const concentration = tpl.reduce((sum, pos) => {
       const topMass = corePicks[pos].reduce((a, d) => a + details[pos].probs[d], 0)
       return sum + topMass
     }, 0)
-    // 即使 luck=0 也有各期不同的自然集中度差异；luck 越高，跨定位切换越活跃
-    return concentration * 0.8 + (0.25 + luck * 1.2) * gumbel(rng)
+    return concentration * 0.8 + (luck > 0 ? luck * 1.25 * gumbel(rng) : 0)
   })
 
   // 选出当期最活跃的 1~3 个定位模板进入组合池（避免过于分散或完全固定）

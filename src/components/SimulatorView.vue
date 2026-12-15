@@ -201,7 +201,7 @@ function pct(r: number, sign = false) {
               <label class="num-field">
                 <span>自定义</span>
                 <input v-model.number="weeksModel" type="number" min="1" :max="maxAvailableWeeks" class="field-input w-in" />
-                <span>周({{ evalWeeks * 7 }}期)</span>
+                <span>周(实测{{ simReport?.totalPeriods ?? evalWeeks * 7 }}期)</span>
               </label>
             </div>
 
