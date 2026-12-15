@@ -4,17 +4,24 @@ import { ref } from 'vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import type { BigTierComboHit } from '@/utils/fourDigitEngine'
 
-const { scanBigTierCombos, applyBigTierCombo } = useLotteryData()
+const { codesPerPos, luck, tiers, scanBigTierCombos, applyBigTierCombo } = useLotteryData()
 
 const scanResult = ref<{
   scannedPeriods: number
   scannedCombos: number
+  snapshotLabel: string
   hits: BigTierComboHit[]
 } | null>(null)
 const appliedKey = ref('')
 
 function runScan() {
-  scanResult.value = scanBigTierCombos(45, 80)
+  const c4 = tiers.value[4].enabled && tiers.value[4].count > 0 ? tiers.value[4].count : 5
+  const c5 = tiers.value[5].enabled && tiers.value[5].count > 0 ? tiers.value[5].count : 5
+  const res = scanBigTierCombos(45, 80)
+  scanResult.value = {
+    ...res,
+    snapshotLabel: `核心${codesPerPos.value}码 · 运气${Math.round(luck.value * 100)}% · 四字${c4}注 / 五字${c5}注`,
+  }
   appliedKey.value = ''
 }
 
@@ -41,7 +48,7 @@ function onApply(hit: BigTierComboHit) {
 
     <div v-if="scanResult" class="scan-body">
       <div class="scan-meta mono muted">
-        已扫描近 {{ scanResult.scannedPeriods }} 期（共 {{ scanResult.scannedCombos }} 组方案），
+        本次按 <b class="gold">{{ scanResult.snapshotLabel }}</b> 扫描近 {{ scanResult.scannedPeriods }} 期（共 {{ scanResult.scannedCombos }} 组方案），
         找到 <b class="gold">{{ scanResult.hits.length }}</b> 条四/五字定命中记录（五字定优先）：
       </div>
 
@@ -57,6 +64,8 @@ function onApply(hit: BigTierComboHit) {
               <th>开奖号</th>
               <th>档位</th>
               <th>命中组合</th>
+              <th>打法组数</th>
+              <th>核心 / 运气</th>
               <th>高低组合</th>
               <th>命中种子</th>
               <th>操作</th>
@@ -77,6 +86,11 @@ function onApply(hit: BigTierComboHit) {
               <td>
                 <b class="hit-code" :class="`is-t${h.tier}`">{{ h.code }} x{{ h.mult }}</b>
               </td>
+              <td :title="`全档参考：${h.betPlanLabel}`">
+                {{ h.tier === 5 ? '五字' : '四字' }}<b>{{ h.tierCount }}注</b>
+                <small class="muted">(第{{ h.rankInTier }}注中)</small>
+              </td>
+              <td>核心{{ h.codesPerPos }}码 · <b class="gold">{{ h.luckPct }}%</b></td>
               <td>{{ h.patternLabel }}</td>
               <td>#{{ h.seed }}</td>
               <td>

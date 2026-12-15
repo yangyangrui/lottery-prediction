@@ -466,13 +466,14 @@ function scanBigTierCombos(lookbackPeriods = 45, seedCount = 60): {
 
 function applyBigTierCombo(hit: BigTierComboHit) {
   posZones.value = [...hit.posZones]
+  codesPerPos.value = hit.codesPerPos
+  luck.value = hit.luckPct / 100
   seed.value = hit.seed
-  if (!tiers.value[hit.tier].enabled || tiers.value[hit.tier].count <= 0) {
-    const next = cloneTiers(tiers.value)
-    next[hit.tier].enabled = true
-    if (next[hit.tier].count <= 0) next[hit.tier].count = 5
-    tiers.value = next
-  }
+  const next = cloneTiers(tiers.value)
+  next[hit.tier].enabled = true
+  next[hit.tier].count = hit.tierCount
+  next[hit.tier].mult = hit.mult
+  tiers.value = next
   persistNow()
 }
 

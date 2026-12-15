@@ -996,6 +996,16 @@ export interface BigTierComboHit {
   tier: 4 | 5
   code: string
   mult: number
+  /** 该档位扫描时打的注数（组数） */
+  tierCount: number
+  /** 命中号在该档位注单里的顺位（第几注） */
+  rankInTier: number
+  /** 扫描时使用的核心池码数 (3/4/5) */
+  codesPerPos: number
+  /** 扫描时使用的运气百分比 (0~100) */
+  luckPct: number
+  /** 扫描时使用的全部档位注数摘要，例如 "二12 三6 四2 五5" */
+  betPlanLabel: string
   patternKey: string
   patternLabel: string
   posZones: PosZonePrefs
@@ -1066,6 +1076,15 @@ export function scanHistoricalBigTierHits(
   pushSeed(baseSettings.seed)
   for (let s = 1; s <= MAX_SEED && seeds.length < seedCount; s += 1) pushSeed(s)
 
+  const luckPct = Math.round(Math.max(0, Math.min(1, baseSettings.luck)) * 100)
+  const codesPerPos = Math.max(3, Math.min(5, Math.trunc(baseSettings.codesPerPos)))
+  const betPlanParts: string[] = []
+  if (baseSettings.tiers[2].enabled && baseSettings.tiers[2].count > 0) betPlanParts.push(`二${baseSettings.tiers[2].count}`)
+  if (baseSettings.tiers[3].enabled && baseSettings.tiers[3].count > 0) betPlanParts.push(`三${baseSettings.tiers[3].count}`)
+  betPlanParts.push(`四${scanTiers[4].count}`)
+  betPlanParts.push(`五${scanTiers[5].count}`)
+  const betPlanLabel = betPlanParts.join(' ')
+
   const hits: BigTierComboHit[] = []
   const dedup = new Set<string>()
   let scannedPeriods = 0
@@ -1104,19 +1123,27 @@ export function scanHistoricalBigTierHits(
           rec.period,
           hlStats,
         )
-        for (const l of pred.lines) {
-          if ((l.tier === 4 || l.tier === 5) && isLineHit(l, actual5)) {
-            const code = l.tier === 5 ? l.code5 : l.code4
-            const dk = `${rec.period}|${l.tier}|${zv.key}|${s}|${code}`
+        for (const tier of [4, 5] as const) {
+          const tierLines = pred.byTier[tier]
+          for (let li = 0; li < tierLines.length; li += 1) {
+            const l = tierLines[li]
+            if (!isLineHit(l, actual5)) continue
+            const code = tier === 5 ? l.code5 : l.code4
+            const dk = `${rec.period}|${tier}|${zv.key}|${s}|${code}`
             if (dedup.has(dk)) continue
             dedup.add(dk)
             hits.push({
               period: rec.period,
               day: rec.day,
               actual5Str,
-              tier: l.tier,
+              tier,
               code,
               mult: l.mult || 1,
+              tierCount: scanTiers[tier].count,
+              rankInTier: li + 1,
+              codesPerPos,
+              luckPct,
+              betPlanLabel,
               patternKey: zv.key,
               patternLabel: zv.label,
               posZones: zv.zones,
