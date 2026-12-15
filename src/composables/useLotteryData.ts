@@ -15,6 +15,8 @@ import {
   DEFAULT_TIERS,
   findWinningSeedsForDraw,
   MAX_SEED,
+  scanHistoricalBigTierHits,
+  type BigTierComboHit,
   type FactorSwitches,
   type HighLowMode,
   type MixedSettings,
@@ -450,6 +452,30 @@ function applyDailyRecommendation() {
   persistNow()
 }
 
+function scanBigTierCombos(lookbackPeriods = 45, seedCount = 60): {
+  scannedPeriods: number
+  scannedCombos: number
+  hits: BigTierComboHit[]
+} {
+  return scanHistoricalBigTierHits(chronological.value, detailsByT.value, settings.value, {
+    lookbackPeriods,
+    seedCount,
+    maxResults: 40,
+  })
+}
+
+function applyBigTierCombo(hit: BigTierComboHit) {
+  posZones.value = [...hit.posZones]
+  seed.value = hit.seed
+  if (!tiers.value[hit.tier].enabled || tiers.value[hit.tier].count <= 0) {
+    const next = cloneTiers(tiers.value)
+    next[hit.tier].enabled = true
+    if (next[hit.tier].count <= 0) next[hit.tier].count = 5
+    tiers.value = next
+  }
+  persistNow()
+}
+
 function resetDefaults() {
   tiers.value = cloneTiers(DEFAULT_TIERS)
   codesPerPos.value = 4
@@ -501,6 +527,8 @@ export function useLotteryData() {
     setTierMult,
     applyPreset,
     applyDailyRecommendation,
+    scanBigTierCombos,
+    applyBigTierCombo,
     toggleFactor,
     persistNow,
     resetDefaults,

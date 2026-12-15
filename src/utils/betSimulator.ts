@@ -26,6 +26,19 @@ export interface SideStats {
   minBalance: number
 }
 
+export interface BigHitItem {
+  period: string
+  day: string
+  weekdayLabel: string
+  weekIndex: number
+  actual5Str: string
+  source: 'model' | 'random'
+  tier: 4 | 5
+  code: string
+  mult: number
+  prize: number
+}
+
 export interface DaySim {
   dayIndex: number
   /** 星期标签，如 周一 / 周二 / ... / 周日 */
@@ -43,6 +56,8 @@ export interface DaySim {
   randomWeekCum: number
   modelLines: PositionedBetLine[]
   randomLines: PositionedBetLine[]
+  matchedModelLines: PositionedBetLine[]
+  matchedRandomLines: PositionedBetLine[]
   matchedModelCodes5: string[]
   matchedRandomCodes5: string[]
 }
@@ -61,6 +76,7 @@ export interface WeekSim {
   randomProfit: number
   modelWinDays: number
   randomWinDays: number
+  bigHits: BigHitItem[]
   days: DaySim[]
 }
 
@@ -74,6 +90,8 @@ export interface FlatSimReport {
   bankroll: number
   model: SideStats
   random: SideStats
+  /** 当前测试期内所有四字定 / 五字定命中组合明细（按最新期优先） */
+  bigHits: BigHitItem[]
   weeksNewestFirst: WeekSim[]
   curve: Array<{ period: string; model: number; random: number }>
 }
@@ -202,6 +220,7 @@ export function runFlatWeeklySim(
   const theoryExpectedPerPeriod = round2(theoryReturn - costPerPeriod)
 
   const weeks: WeekSim[] = []
+  const allBigHits: BigHitItem[] = []
   const curve: FlatSimReport['curve'] = []
   const periods: string[] = []
   const costs: number[] = []
@@ -216,6 +235,7 @@ export function runFlatWeeklySim(
   selectedKeys.forEach((key, wIdx) => {
     const bucket = groups.get(key)!
     const days: DaySim[] = []
+    const wkBigHits: BigHitItem[] = []
     let wkCost = 0
     let mWkPrize = 0
     let rWkPrize = 0
@@ -224,15 +244,51 @@ export function runFlatWeeklySim(
 
     bucket.rows.forEach(({ row, monToSunIndex }) => {
       const c = round2(row.model.lines.reduce((s, l) => s + (l.mult || 1) * opts.unitPrice, 0))
+      const weekdayLabel = WEEKDAY_CN[monToSunIndex] ?? `第${monToSunIndex + 1}天`
+      const actual5Str = row.actual5.join('')
       let mp = 0
       for (const l of row.modelMatched) {
-        mp += opts.odds[l.tier] * opts.unitPrice * (l.mult || 1)
+        const linePrize = round2(opts.odds[l.tier] * opts.unitPrice * (l.mult || 1))
+        mp += linePrize
         mHitsByTier[l.tier] += 1
+        if (l.tier === 4 || l.tier === 5) {
+          const item: BigHitItem = {
+            period: row.period,
+            day: row.day,
+            weekdayLabel,
+            weekIndex: wIdx + 1,
+            actual5Str,
+            source: 'model',
+            tier: l.tier,
+            code: l.tier === 5 ? l.code5 : l.code4,
+            mult: l.mult || 1,
+            prize: linePrize,
+          }
+          wkBigHits.push(item)
+          allBigHits.push(item)
+        }
       }
       let rp = 0
       for (const l of row.randomMatched) {
-        rp += opts.odds[l.tier] * opts.unitPrice * (l.mult || 1)
+        const linePrize = round2(opts.odds[l.tier] * opts.unitPrice * (l.mult || 1))
+        rp += linePrize
         rHitsByTier[l.tier] += 1
+        if (l.tier === 4 || l.tier === 5) {
+          const item: BigHitItem = {
+            period: row.period,
+            day: row.day,
+            weekdayLabel,
+            weekIndex: wIdx + 1,
+            actual5Str,
+            source: 'random',
+            tier: l.tier,
+            code: l.tier === 5 ? l.code5 : l.code4,
+            mult: l.mult || 1,
+            prize: linePrize,
+          }
+          wkBigHits.push(item)
+          allBigHits.push(item)
+        }
       }
       mp = round2(mp)
       rp = round2(rp)
@@ -253,10 +309,10 @@ export function runFlatWeeklySim(
 
       days.push({
         dayIndex: monToSunIndex + 1,
-        weekdayLabel: WEEKDAY_CN[monToSunIndex] ?? `第${monToSunIndex + 1}天`,
+        weekdayLabel,
         period: row.period,
         day: row.day,
-        actual5Str: row.actual5.join(''),
+        actual5Str,
         cost: c,
         focusSummary: row.model.focusSummary,
         modelHit: mp > 0,
@@ -267,6 +323,8 @@ export function runFlatWeeklySim(
         randomWeekCum: rWkCum,
         modelLines: row.model.lines,
         randomLines: row.randomLines,
+        matchedModelLines: row.modelMatched,
+        matchedRandomLines: row.randomMatched,
         matchedModelCodes5: row.modelMatched.map((l) => l.code5),
         matchedRandomCodes5: row.randomMatched.map((l) => l.code5),
       })
@@ -285,9 +343,12 @@ export function runFlatWeeklySim(
       randomProfit: rWkCum,
       modelWinDays: days.filter((x) => x.modelHit).length,
       randomWinDays: days.filter((x) => x.randomHit).length,
+      bigHits: wkBigHits,
       days,
     })
   })
+
+  allBigHits.sort((a, b) => b.tier - a.tier || b.period.localeCompare(a.period))
 
   return {
     totalPeriods: periods.length,
@@ -298,6 +359,7 @@ export function runFlatWeeklySim(
     bankroll: opts.bankroll,
     model: computeSideStats(periods, costs, mPrizes, mHitsByTier, weeks.map((x) => x.modelProfit), opts.bankroll),
     random: computeSideStats(periods, costs, rPrizes, rHitsByTier, weeks.map((x) => x.randomProfit), opts.bankroll),
+    bigHits: allBigHits,
     weeksNewestFirst: [...weeks].reverse(),
     curve,
   }

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import BigTierScanList from '@/components/BigTierScanList.vue'
 import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
+import { TIER_NAMES, type Tier } from '@/utils/fourDigitEngine'
 
 const { loading, errorText, evalWeeks, maxAvailableWeeks, backtestRows, setEvalWeeks, refresh } = useLotteryData()
 
@@ -11,7 +13,12 @@ function fmtCode(line: { tier: number; code4: string; code5: string; mult?: numb
   return `${base} x${line.mult || 1}`
 }
 
-const onlyHits = ref(false)
+function fmtTierCode(line: { tier: Tier; code4: string; code5: string; mult?: number }) {
+  const base = line.tier === 5 ? line.code5 : line.code4
+  return `${TIER_NAMES[line.tier].slice(0, 2)} ${base} x${line.mult || 1}`
+}
+
+const filterMode = ref<'all' | 'hits' | 'big'>('all')
 const searchQuery = ref('')
 const expandedPeriod = ref<string | null>(null)
 
@@ -22,11 +29,19 @@ const weeksModel = computed({
 
 const newestFirst = computed(() => [...backtestRows.value].reverse())
 
+function hasBigHit(r: (typeof newestFirst.value)[number]) {
+  return (
+    r.modelMatched.some((m) => m.tier >= 4) ||
+    r.randomMatched.some((m) => m.tier >= 4)
+  )
+}
+
 const filteredRows = computed(() => {
   const q = searchQuery.value.trim()
   return newestFirst.value.filter((r) => {
     if (q && !r.period.includes(q) && !r.day.includes(q)) return false
-    if (onlyHits.value) return r.modelMatched.length > 0 || r.randomMatched.length > 0
+    if (filterMode.value === 'hits') return r.modelMatched.length > 0 || r.randomMatched.length > 0
+    if (filterMode.value === 'big') return hasBigHit(r)
     return true
   })
 })
@@ -36,10 +51,12 @@ const stats = computed(() => {
   const total = rows.length
   const modelWinPeriods = rows.filter((r) => r.modelMatched.length > 0).length
   const randomWinPeriods = rows.filter((r) => r.randomMatched.length > 0).length
+  const bigHitPeriods = rows.filter((r) => hasBigHit(r)).length
   return {
     total,
     modelWinPeriods,
     randomWinPeriods,
+    bigHitPeriods,
     modelRate: total > 0 ? (modelWinPeriods / total) * 100 : 0,
     randomRate: total > 0 ? (randomWinPeriods / total) * 100 : 0,
   }
@@ -104,20 +121,30 @@ function toggleExpand(period: string) {
         </section>
 
         <section class="card">
+          <BigTierScanList />
+
           <div class="filter-bar">
             <div class="chips">
-              <button type="button" class="chip-btn" :class="{ 'is-on': !onlyHits }" @click="onlyHits = false">
+              <button type="button" class="chip-btn" :class="{ 'is-on': filterMode === 'all' }" @click="filterMode = 'all'">
                 全部 ({{ stats.total }})
               </button>
-              <button type="button" class="chip-btn" :class="{ 'is-on': onlyHits }" @click="onlyHits = true">
+              <button type="button" class="chip-btn" :class="{ 'is-on': filterMode === 'hits' }" @click="filterMode = 'hits'">
                 仅看任一中奖
+              </button>
+              <button type="button" class="chip-btn" :class="{ 'is-on': filterMode === 'big' }" @click="filterMode = 'big'">
+                仅看四/五字定 ({{ stats.bigHitPeriods }})
               </button>
             </div>
             <input v-model="searchQuery" type="search" class="field-input search-in" placeholder="搜期号或日期" />
           </div>
 
           <div class="row-list">
-            <div v-for="r in filteredRows" :key="r.period" class="h-row" :class="{ 'is-hit': r.modelMatched.length > 0 }">
+            <div
+              v-for="r in filteredRows"
+              :key="r.period"
+              class="h-row"
+              :class="{ 'is-hit': r.modelMatched.length > 0, 'is-big': hasBigHit(r) }"
+            >
               <button type="button" class="h-summary" @click="toggleExpand(r.period)">
                 <div class="c-period">
                   <strong class="mono">{{ r.period }}</strong>
@@ -130,11 +157,27 @@ function toggleExpand(period: string) {
 
                 <div class="c-focus mono small">
                   <div>当期定位：{{ r.model.focusSummary }}</div>
-                  <div v-if="r.modelMatched.length > 0" class="green">
-                    模型中：{{ r.modelMatched.map(fmtCode).join(' ') }}
+                  <div v-if="r.modelMatched.length > 0" class="hit-line">
+                    <span class="green">模型中：</span>
+                    <span
+                      v-for="ml in r.modelMatched"
+                      :key="`hm-${ml.code5}`"
+                      class="row-hit-tag"
+                      :class="`is-t${ml.tier}`"
+                    >
+                      {{ fmtTierCode(ml) }}
+                    </span>
                   </div>
-                  <div v-if="r.randomMatched.length > 0" class="cyan">
-                    随机中：{{ r.randomMatched.map(fmtCode).join(' ') }}
+                  <div v-if="r.randomMatched.length > 0" class="hit-line">
+                    <span class="cyan">随机中：</span>
+                    <span
+                      v-for="rl in r.randomMatched"
+                      :key="`hr-${rl.code5}`"
+                      class="row-hit-tag"
+                      :class="`is-t${rl.tier}`"
+                    >
+                      {{ fmtTierCode(rl) }}
+                    </span>
                   </div>
                 </div>
 
@@ -147,12 +190,24 @@ function toggleExpand(period: string) {
               </button>
 
               <div v-if="expandedPeriod === r.period" class="h-detail mono">
+                <div class="d-sub muted">模型当期所打（{{ r.model.lines.length }}注）：</div>
                 <div class="d-codes">
                   <span
                     v-for="l in r.model.lines"
-                    :key="l.code5"
+                    :key="'m-' + l.code5"
                     class="d-chip"
                     :class="[`is-t${l.tier}`, { 'is-exact': r.modelMatched.some((m) => m.code5 === l.code5) }]"
+                  >
+                    {{ fmtCode(l) }}
+                  </span>
+                </div>
+                <div class="d-sub muted mt-sub">随机对照当期所打（{{ r.randomLines.length }}注）：</div>
+                <div class="d-codes">
+                  <span
+                    v-for="l in r.randomLines"
+                    :key="'r-' + l.code5"
+                    class="d-chip is-dim-chip"
+                    :class="{ 'is-rand-exact': r.randomMatched.some((m) => m.code5 === l.code5) }"
                   >
                     {{ fmtCode(l) }}
                   </span>
@@ -289,6 +344,51 @@ function toggleExpand(period: string) {
 }
 .h-row.is-hit {
   border-color: color-mix(in srgb, var(--success) 55%, var(--border-subtle));
+}
+.h-row.is-big {
+  border-color: color-mix(in srgb, var(--info) 70%, var(--border-subtle));
+}
+.hit-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.row-hit-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: var(--inset);
+  color: var(--success);
+}
+.row-hit-tag.is-t3 {
+  color: var(--accent);
+}
+.row-hit-tag.is-t4 {
+  background: color-mix(in srgb, var(--info) 20%, transparent);
+  color: var(--info);
+  font-weight: 700;
+}
+.row-hit-tag.is-t5 {
+  background: rgba(188, 140, 255, 0.24);
+  color: #bc8cff;
+  font-weight: 700;
+}
+.d-sub {
+  font-size: 11px;
+  margin-bottom: 5px;
+}
+.mt-sub {
+  margin-top: 8px;
+}
+.d-chip.is-dim-chip {
+  color: var(--text-muted);
+}
+.d-chip.is-rand-exact {
+  border-color: var(--info);
+  background: color-mix(in srgb, var(--info) 22%, transparent);
+  color: var(--info);
+  font-weight: 700;
 }
 .h-summary {
   width: 100%;

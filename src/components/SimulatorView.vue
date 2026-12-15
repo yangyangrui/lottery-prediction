@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import BigTierScanList from '@/components/BigTierScanList.vue'
 import DailyRecommendCard from '@/components/DailyRecommendCard.vue'
 import HighLowTrendMatrix from '@/components/HighLowTrendMatrix.vue'
 import PlaySetup from '@/components/PlaySetup.vue'
@@ -73,6 +74,14 @@ function toggleWeek(wk: number) {
 }
 function toggleDayCodes(period: string) {
   expandedDayPeriod.value = expandedDayPeriod.value === period ? null : period
+}
+function jumpToBigHit(weekIndex: number, period: string) {
+  expandedWeek.value = weekIndex
+  expandedDayPeriod.value = period
+}
+function fmtMatchedLine(line: { tier: Tier; code4: string; code5: string; mult?: number }) {
+  const base = line.tier === 5 ? line.code5 : line.code4
+  return `${TIER_NAMES[line.tier].slice(0, 1)}:${base}`
 }
 
 function formatGroupedCopyText(lines: ReadonlyArray<{ tier: Tier; code4: string; code5: string; mult?: number }>) {
@@ -383,6 +392,35 @@ function pct(r: number, sign = false) {
           <!-- 逐周（周一~周日）明细 + 点击某天展开当期混合号码 -->
           <section class="card">
             <h3 class="tbl-h3">逐周明细（按自然周周一~周日结算，点击任意一天查看当期号码）</h3>
+
+            <!-- 当前回测期内四字定 / 五字定命中组合明细 -->
+            <div class="big-hits-strip mono">
+              <div class="bh-head">
+                <b>当前回测四/五字定命中组合（共 {{ simReport.bigHits.length }} 注）</b>
+                <span class="muted small">点击任意命中项自动展开对应周与当期详情</span>
+              </div>
+              <div v-if="simReport.bigHits.length > 0" class="bh-list">
+                <button
+                  v-for="bh in simReport.bigHits"
+                  :key="`${bh.period}-${bh.source}-${bh.tier}-${bh.code}`"
+                  type="button"
+                  class="bh-pill"
+                  :class="`is-t${bh.tier}`"
+                  @click="jumpToBigHit(bh.weekIndex, bh.period)"
+                >
+                  <span class="bh-src">{{ bh.source === 'model' ? '模型' : '随机' }}</span>
+                  <span>第{{ bh.period }}期</span>
+                  <b>{{ bh.tier === 5 ? '五字' : '四字' }} {{ bh.code }} x{{ bh.mult }}</b>
+                  <span class="green">+{{ money(bh.prize) }}</span>
+                </button>
+              </div>
+              <div v-else class="muted small">
+                当前测试周数与设置下暂无四字定 / 五字定命中（可勾选五字定、调大测试周数，或点下方按钮反查近 45 期中过四/五字定的组合）。
+              </div>
+            </div>
+
+            <BigTierScanList />
+
             <div class="week-list">
               <div
                 v-for="wk in simReport.weeksNewestFirst"
@@ -399,6 +437,14 @@ function pct(r: number, sign = false) {
                     <span>周投入 {{ money(wk.cost) }}</span>
                     <span :class="wk.modelWinDays > 0 ? 'green' : 'muted'">模型有奖 <b>{{ wk.modelWinDays }}</b> 天</span>
                     <span :class="wk.randomWinDays > 0 ? 'cyan' : 'muted'">随机有奖 <b>{{ wk.randomWinDays }}</b> 天</span>
+                    <span
+                      v-for="bh in wk.bigHits"
+                      :key="`wb-${bh.period}-${bh.source}-${bh.code}`"
+                      class="wk-big-badge"
+                      :class="`is-t${bh.tier}`"
+                    >
+                      {{ bh.source === 'random' ? '随机' : '' }}{{ bh.tier === 5 ? '五字' : '四字' }} {{ bh.code }} x{{ bh.mult }}
+                    </span>
                   </div>
                   <div class="wk-right mono">
                     <strong :class="wk.modelProfit >= 0 ? 'green' : 'red'">模型 {{ money(wk.modelProfit, true) }}</strong>
@@ -437,14 +483,28 @@ function pct(r: number, sign = false) {
                           <td :class="d.modelHit ? 'green' : 'muted'">
                             <template v-if="d.modelHit">
                               {{ money(d.modelPrize) }}
-                              <small>({{ d.matchedModelCodes5.map(fmtCodeStr).join(' ') }})</small>
+                              <span
+                                v-for="ml in d.matchedModelLines"
+                                :key="`mm-${ml.code5}`"
+                                class="hit-mini-tag"
+                                :class="`is-t${ml.tier}`"
+                              >
+                                {{ fmtMatchedLine(ml) }}
+                              </span>
                             </template>
                             <template v-else>—</template>
                           </td>
                           <td :class="d.randomHit ? 'cyan' : 'muted'">
                             <template v-if="d.randomHit">
                               {{ money(d.randomPrize) }}
-                              <small>({{ d.matchedRandomCodes5.map(fmtCodeStr).join(' ') }})</small>
+                              <span
+                                v-for="rl in d.matchedRandomLines"
+                                :key="`rm-${rl.code5}`"
+                                class="hit-mini-tag"
+                                :class="`is-t${rl.tier}`"
+                              >
+                                {{ fmtMatchedLine(rl) }}
+                              </span>
                             </template>
                             <template v-else>—</template>
                           </td>
@@ -865,6 +925,86 @@ function pct(r: number, sign = false) {
 }
 .tbl-h3 {
   margin-bottom: 10px;
+}
+.big-hits-strip {
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bh-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+.bh-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bh-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.bh-pill.is-t4 {
+  border-color: color-mix(in srgb, var(--info) 55%, transparent);
+  color: var(--info);
+}
+.bh-pill.is-t5 {
+  border-color: rgba(188, 140, 255, 0.65);
+  color: #bc8cff;
+}
+.bh-src {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--inset);
+  color: var(--text-secondary);
+}
+.wk-big-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.wk-big-badge.is-t4 {
+  background: color-mix(in srgb, var(--info) 18%, transparent);
+  color: var(--info);
+}
+.wk-big-badge.is-t5 {
+  background: rgba(188, 140, 255, 0.22);
+  color: #bc8cff;
+}
+.hit-mini-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: var(--inset);
+}
+.hit-mini-tag.is-t4 {
+  background: color-mix(in srgb, var(--info) 22%, transparent);
+  color: var(--info);
+  font-weight: 700;
+}
+.hit-mini-tag.is-t5 {
+  background: rgba(188, 140, 255, 0.24);
+  color: #bc8cff;
+  font-weight: 700;
 }
 .legend {
   display: flex;

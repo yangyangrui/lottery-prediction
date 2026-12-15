@@ -241,6 +241,7 @@ function onMultInput(tier: Tier, event: Event) {
         >
           #{{ item.seed }}
           <small>{{ TIER_NAMES[item.bestTier].slice(0, 2) }}</small>
+          <small v-if="item.bestTier >= 4" class="seed-big-code">{{ item.matchedCodes[0] }}</small>
         </button>
         <button type="button" class="scan-more-btn" @click="expandSeedScan">
           {{ latestWinningSeeds.maxSeed >= 500 ? '缩回1~200' : '扩大扫1~500' }}

@@ -989,6 +989,154 @@ export function buildDailyRecommendation(
   }
 }
 
+export interface BigTierComboHit {
+  period: string
+  day: string
+  actual5Str: string
+  tier: 4 | 5
+  code: string
+  mult: number
+  patternKey: string
+  patternLabel: string
+  posZones: PosZonePrefs
+  seed: number
+}
+
+/**
+ * 扫描近 N 期里，哪些「万千百十高低组合 + 种子」命中过四字定或五字定
+ * （若当前未启用四/五字定，默认各按 5 注模拟扫描，便于用户排查）
+ */
+export function scanHistoricalBigTierHits(
+  chronological: PlwRecord[],
+  detailsByT: Map<number, PositionDetail[]>,
+  baseSettings: MixedSettings,
+  opts?: { lookbackPeriods?: number; seedCount?: number; maxResults?: number },
+): { scannedPeriods: number; scannedCombos: number; hits: BigTierComboHit[] } {
+  const lookback = opts?.lookbackPeriods ?? 30
+  const seedCount = opts?.seedCount ?? 30
+  const maxResults = opts?.maxResults ?? 40
+  const len = chronological.length
+  const from = Math.max(25, len - lookback)
+  if (len <= from) return { scannedPeriods: 0, scannedCombos: 0, hits: [] }
+
+  const scanTiers: Record<Tier, TierBudget> = {
+    2: { enabled: false, count: 0, mult: 1 },
+    3: { enabled: false, count: 0, mult: 1 },
+    4: {
+      enabled: true,
+      count: baseSettings.tiers[4].enabled && baseSettings.tiers[4].count > 0 ? baseSettings.tiers[4].count : 5,
+      mult: Math.max(1, baseSettings.tiers[4].mult || 1),
+    },
+    5: {
+      enabled: true,
+      count: baseSettings.tiers[5].enabled && baseSettings.tiers[5].count > 0 ? baseSettings.tiers[5].count : 5,
+      mult: Math.max(1, baseSettings.tiers[5].mult || 1),
+    },
+  }
+
+  // 待扫描的高低组合列表：当前手动设置 + 全高低混 + 16 种万千百十具体高低形态
+  const zoneVariants: Array<{ key: string; label: string; zones: PosZonePrefs }> = [
+    { key: 'AUTO', label: '全高低混', zones: ['auto', 'auto', 'auto', 'auto', 'auto'] },
+    ...ALL_16_PATTERNS.map((key) => ({
+      key,
+      label: key
+        .split('')
+        .map((c) => (c === 'H' ? '高' : '低'))
+        .join(''),
+      zones: [
+        key[0] === 'H' ? 'high' : 'low',
+        key[1] === 'H' ? 'high' : 'low',
+        key[2] === 'H' ? 'high' : 'low',
+        key[3] === 'H' ? 'high' : 'low',
+        'auto',
+      ] as PosZonePrefs,
+    })),
+  ]
+
+  // 种子列表：优先含当前种子，再依次补齐 1..seedCount
+  const seeds: number[] = []
+  const seedSet = new Set<number>()
+  const pushSeed = (s: number) => {
+    const safe = Math.max(1, Math.min(MAX_SEED, Math.trunc(s)))
+    if (!seedSet.has(safe)) {
+      seedSet.add(safe)
+      seeds.push(safe)
+    }
+  }
+  pushSeed(baseSettings.seed)
+  for (let s = 1; s <= MAX_SEED && seeds.length < seedCount; s += 1) pushSeed(s)
+
+  const hits: BigTierComboHit[] = []
+  const dedup = new Set<string>()
+  let scannedPeriods = 0
+  let scannedCombos = 0
+
+  for (let t = len - 1; t >= from; t -= 1) {
+    const det = detailsByT.get(t)
+    if (!det) continue
+    scannedPeriods += 1
+    const rec = chronological[t]
+    const actual5 = rec.digits
+    const actual5Str = actual5.join('')
+    const hlStats = computeCausalHighLowStats(chronological, detailsByT, t, 60)
+
+    // 先快速算出当期前四位在开奖前的实际高/低归属，只扫与当期实际前四位一致的高低组合 + 全高低混（极大提速且不漏真命中）
+    const actualKey4 = [0, 1, 2, 3]
+      .map((pos) => {
+        const rankIdx = det[pos].ranked.findIndex((x) => x.digit === actual5[pos])
+        return rankIdx >= 0 && rankIdx < 5 ? 'H' : 'L'
+      })
+      .join('')
+
+    const matchingZones = zoneVariants.filter((zv) => zv.key === 'AUTO' || zv.key === actualKey4)
+
+    for (const zv of matchingZones) {
+      for (const s of seeds) {
+        scannedCombos += 1
+        const pred = buildMixedPrediction(
+          det,
+          {
+            ...baseSettings,
+            tiers: scanTiers,
+            posZones: zv.zones,
+            seed: s,
+          },
+          rec.period,
+          hlStats,
+        )
+        for (const l of pred.lines) {
+          if ((l.tier === 4 || l.tier === 5) && isLineHit(l, actual5)) {
+            const code = l.tier === 5 ? l.code5 : l.code4
+            const dk = `${rec.period}|${l.tier}|${zv.key}|${s}|${code}`
+            if (dedup.has(dk)) continue
+            dedup.add(dk)
+            hits.push({
+              period: rec.period,
+              day: rec.day,
+              actual5Str,
+              tier: l.tier,
+              code,
+              mult: l.mult || 1,
+              patternKey: zv.key,
+              patternLabel: zv.label,
+              posZones: zv.zones,
+              seed: s,
+            })
+          }
+        }
+      }
+    }
+  }
+
+  // 五字定优先，其次最新期号，其次种子号小
+  hits.sort((a, b) => b.tier - a.tier || b.period.localeCompare(a.period) || a.seed - b.seed)
+  return {
+    scannedPeriods,
+    scannedCombos,
+    hits: hits.slice(0, maxResults),
+  }
+}
+
 export interface WinningSeedHit {
   seed: number
   bestTier: Tier
