@@ -1,10 +1,18 @@
 {
-  "name": "排列五前四位预测",
-  "short_name": "排列五前四位",
+  "name": "排列五量化台",
+  "short_name": "排列五量化",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0d1117",
-  "theme_color": "#0d1117",
-  "lang": "zh-CN"
+  "background_color": "#070b14",
+  "theme_color": "#070b14",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
