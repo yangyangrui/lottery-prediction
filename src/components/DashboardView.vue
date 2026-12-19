@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
-import ExclusionQueueCard from '@/components/ExclusionQueueCard.vue'
-import HighLowTrendMatrix from '@/components/HighLowTrendMatrix.vue'
 import RadialGauge from '@/components/RadialGauge.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
 import { ALL_TIERS, DAILY_PROFILES, FIVE_POSITIONS, TIER_NAMES, type PosZonePref } from '@/utils/fourDigitEngine'
 
 const emit = defineEmits<{
-  (e: 'navigate', tab: 'daily' | 'multi' | 'lab' | 'data'): void
+  (e: 'navigate', tab: 'analysis' | 'algo' | 'sim' | 'draw'): void
 }>()
 
 const {
@@ -125,7 +123,7 @@ function recordDailyToPlayer() {
 
 function applyToLab() {
   applyDailyRecommendation()
-  emit('navigate', 'lab')
+  emit('navigate', 'algo')
 }
 </script>
 
@@ -252,7 +250,7 @@ function applyToLab() {
             </div>
             <div class="sec-btns">
               <button type="button" class="ghost-btn" @click="copyDaily">复制{{ dailyRecommendation.prediction.totalCombos }}注</button>
-              <button type="button" class="ghost-btn" @click="applyToLab">去实验室精调 →</button>
+              <button type="button" class="ghost-btn" @click="applyToLab">去算法调整 →</button>
             </div>
           </div>
           <div v-if="toast" class="toast-msg">{{ toast }}</div>
@@ -269,8 +267,8 @@ function applyToLab() {
                 </small>
               </h2>
             </div>
-            <button type="button" class="link-btn" @click="emit('navigate', 'daily')">
-              逐期账本 →
+            <button type="button" class="link-btn" @click="emit('navigate', 'sim')">
+              去模拟单 →
             </button>
           </div>
 
@@ -308,10 +306,7 @@ function applyToLab() {
         </div>
       </section>
 
-      <!-- 排除法 + 2高2低 / 1高3低 混合队列 -->
-      <ExclusionQueueCard />
-
-      <!-- 底部双栏：多人排行 + 近15期高低走势 -->
+      <!-- 底部双栏：多人排行 + 快捷模块入口 -->
       <section class="bottom-grid">
         <div class="panel">
           <div class="panel-head">
@@ -319,7 +314,7 @@ function applyToLab() {
               <div class="panel-eyebrow">MULTI-PLAYER · 多人模拟单排行</div>
               <h3>账户实盘模拟战绩</h3>
             </div>
-            <button type="button" class="primary-sm" @click="emit('navigate', 'multi')">+ 新增模拟单</button>
+            <button type="button" class="primary-sm" @click="emit('navigate', 'sim')">+ 新增模拟单</button>
           </div>
 
           <div class="lb-list mono">
@@ -339,14 +334,25 @@ function applyToLab() {
         </div>
 
         <div class="panel">
-          <div class="panel-head">
-            <div>
-              <div class="panel-eyebrow">HIGH / LOW MATRIX · 近15期高低走势</div>
-              <h3>前四位落点热力图</h3>
-            </div>
-            <button type="button" class="link-btn" @click="emit('navigate', 'lab')">自定义参数 →</button>
+          <div class="panel-eyebrow">QUICK MODULES · 功能模块直达</div>
+          <div class="quick-grid">
+            <button type="button" class="q-card" @click="emit('navigate', 'analysis')">
+              <b>◈ 概率分析</b>
+              <small>排除法混合队列、近15期高低走势、历史冷热统计</small>
+            </button>
+            <button type="button" class="q-card" @click="emit('navigate', 'algo')">
+              <b>⚙ 算法调整</b>
+              <small>统一参数控制台、7天自然周盈亏、逐期命中核对</small>
+            </button>
+            <button type="button" class="q-card" @click="emit('navigate', 'sim')">
+              <b>❖ 模拟单</b>
+              <small>多人排行记单、手动补录、每日推荐历史账本</small>
+            </button>
+            <button type="button" class="q-card" @click="emit('navigate', 'draw')">
+              <b>▤ 往期画规</b>
+              <small>官方开奖长表 + 大公鸡划线/圈号/高亮画规工具</small>
+            </button>
           </div>
-          <HighLowTrendMatrix />
         </div>
       </section>
     </div>
@@ -655,6 +661,34 @@ function applyToLab() {
   display: grid;
   grid-template-columns: 1fr 1.35fr;
   gap: 14px;
+}
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.q-card {
+  text-align: left;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: rgba(7, 11, 20, 0.55);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.q-card:hover {
+  border-color: var(--accent);
+  background: rgba(245, 158, 11, 0.08);
+}
+.q-card b {
+  font-size: 13px;
+  color: var(--text);
+}
+.q-card small {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
 }
 .lb-list {
   display: flex;

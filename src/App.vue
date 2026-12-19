@@ -1,21 +1,21 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 
-import DailyLedgerView from '@/components/DailyLedgerView.vue'
+import AnalysisHubView from '@/components/AnalysisHubView.vue'
 import DashboardView from '@/components/DashboardView.vue'
-import DataHubView from '@/components/DataHubView.vue'
-import MultiSimLedgerView from '@/components/MultiSimLedgerView.vue'
+import DrawPage from '@/components/DrawPage.vue'
+import SimHubView from '@/components/SimHubView.vue'
 import StrategyLabView from '@/components/StrategyLabView.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { buildLinesSummaryLabel, useSimLedger, type AddTicketInput } from '@/composables/useSimLedger'
 
-type BoardTab = 'dashboard' | 'daily' | 'multi' | 'lab' | 'data'
+type BoardTab = 'dashboard' | 'analysis' | 'algo' | 'sim' | 'draw'
 
-const TAB_STORAGE_KEY = 'plw_active_tab_v2'
+const TAB_STORAGE_KEY = 'plw_active_tab_v3'
 function loadInitialTab(): BoardTab {
   try {
     const saved = localStorage.getItem(TAB_STORAGE_KEY)
-    if (saved === 'dashboard' || saved === 'daily' || saved === 'multi' || saved === 'lab' || saved === 'data') {
+    if (saved === 'dashboard' || saved === 'analysis' || saved === 'algo' || saved === 'sim' || saved === 'draw') {
       return saved
     }
   } catch {
@@ -25,6 +25,7 @@ function loadInitialTab(): BoardTab {
 }
 
 const tab = ref<BoardTab>(loadInitialTab())
+const drawOpened = ref(tab.value === 'draw')
 const {
   records,
   latestRecord,
@@ -105,14 +106,15 @@ watch(
 )
 
 const NAV_ITEMS: Array<{ id: BoardTab; icon: string; label: string; desc: string }> = [
-  { id: 'dashboard', icon: '◈', label: '总览仪表盘', desc: '核心指标与今日推荐' },
-  { id: 'daily', icon: '◷', label: '每日推荐账本', desc: '往期每日推荐全回放' },
-  { id: 'multi', icon: '❖', label: '多人模拟单', desc: '多账户记单与排行' },
-  { id: 'lab', icon: '⚙', label: '策略实验室', desc: '统一调参与7天回测' },
-  { id: 'data', icon: '▤', label: '数据与开奖', desc: '冷热统计与历史档案' },
+  { id: 'dashboard', icon: '◫', label: '总览推荐', desc: '核心指标与今日单' },
+  { id: 'analysis', icon: '◈', label: '概率分析', desc: '排除队列与冷热走势' },
+  { id: 'algo', icon: '⚙', label: '算法调整', desc: '参数调优与7天回测' },
+  { id: 'sim', icon: '❖', label: '模拟单', desc: '多人排行与推荐账本' },
+  { id: 'draw', icon: '▤', label: '往期画规', desc: '开奖档案与划线画规' },
 ]
 
 function openTab(next: BoardTab) {
+  if (next === 'draw') drawOpened.value = true
   tab.value = next
   try {
     localStorage.setItem(TAB_STORAGE_KEY, next)
@@ -148,7 +150,7 @@ function openTab(next: BoardTab) {
             <b>{{ item.label }}</b>
             <small>{{ item.desc }}</small>
           </div>
-          <span v-if="item.id === 'multi' && simSummary.total > 0" class="nav-badge mono">
+          <span v-if="item.id === 'sim' && simSummary.total > 0" class="nav-badge mono">
             {{ simSummary.total }}
           </span>
         </button>
@@ -179,10 +181,10 @@ function openTab(next: BoardTab) {
 
       <main class="stage">
         <DashboardView v-show="tab === 'dashboard'" @navigate="openTab" />
-        <DailyLedgerView v-show="tab === 'daily'" />
-        <MultiSimLedgerView v-show="tab === 'multi'" />
-        <StrategyLabView v-show="tab === 'lab'" @go-multi="openTab('multi')" />
-        <DataHubView v-show="tab === 'data'" />
+        <AnalysisHubView v-show="tab === 'analysis'" />
+        <StrategyLabView v-show="tab === 'algo'" @go-multi="openTab('sim')" />
+        <SimHubView v-show="tab === 'sim'" />
+        <DrawPage v-if="drawOpened" v-show="tab === 'draw'" />
       </main>
 
       <nav class="tabbar" aria-label="底部导航">
