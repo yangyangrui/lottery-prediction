@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import DashboardView from '@/components/DashboardView.vue'
 import DrawPage from '@/components/DrawPage.vue'
@@ -36,6 +36,8 @@ const fastPickRef = ref<InstanceType<typeof FastPickView> | null>(null)
 const {
   records,
   latestRecord,
+  dataSource,
+  isFallbackSource,
   loading,
   dailyRecommendation,
   dailyLedger,
@@ -43,6 +45,13 @@ const {
   odds,
   refresh,
 } = useLotteryData()
+
+const sourceBadge = computed(() => {
+  if (dataSource.value === 'sporttery') return '体彩官方'
+  if (dataSource.value === 'huiniao') return '备用实时'
+  if (dataSource.value === 'snapshot') return '同源快照'
+  return '本地缓存'
+})
 const {
   players,
   summary: simSummary,
@@ -175,8 +184,9 @@ function onRulerSendToFastPick(payload: {
 
       <div class="side-foot">
         <div class="live-status">
-          <span class="live-dot" />
+          <span class="live-dot" :class="{ 'is-fallback': isFallbackSource }" />
           <span class="mono">最新 {{ latestRecord?.period ?? '—' }} 期</span>
+          <span class="src-tag">{{ sourceBadge }}</span>
         </div>
         <button type="button" class="sync-btn" :disabled="loading" @click="refresh">
           {{ loading ? '同步中…' : '↻ 刷新开奖数据' }}
@@ -374,6 +384,20 @@ function onRulerSendToFastPick(payload: {
   border-radius: 50%;
   background: var(--success);
   box-shadow: 0 0 8px var(--success);
+}
+
+.live-dot.is-fallback {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+.src-tag {
+  margin-left: auto;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
 }
 
 .sync-btn {

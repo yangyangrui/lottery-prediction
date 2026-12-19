@@ -3,6 +3,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: ['main']
+  schedule:
+    # 每日北京时间 21:40（排列五开奖后约 15 分钟）自动刷新一次同源兜底快照并重新部署
+    - cron: '40 13 * * *'
   workflow_dispatch:
 
 permissions:
@@ -27,6 +30,9 @@ jobs:
           cache: 'npm'
       - name: Install dependencies
         run: npm ci
+      - name: Refresh latest Pailie-5 fallback snapshot
+        continue-on-error: true
+        run: node scripts/sync-fallback.mjs
       - name: Build
         run: npm run build
       - name: Upload artifact

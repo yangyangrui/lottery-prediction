@@ -13,6 +13,7 @@ const emit = defineEmits<{
 const {
   records,
   latestRecord,
+  isFallbackSource,
   loading,
   errorText,
   unitPrice,
@@ -127,6 +128,12 @@ function recordDailyToPlayer() {
       <div v-if="errorText" class="err-banner">
         <span>{{ errorText }}</span>
         <button type="button" class="chip-btn" @click="refresh">重新拉取</button>
+      </div>
+      <div v-else-if="isFallbackSource && latestRecord" class="fallback-banner">
+        <span>当前网络/代理下外部开奖接口受限，已自动切换同源备份数据（已同步至第 {{ latestRecord.period }} 期）</span>
+        <button type="button" class="chip-btn" :disabled="loading" @click="refresh">
+          {{ loading ? '重连中…' : '重试实时源' }}
+        </button>
       </div>
 
       <!-- 顶部：最新开奖 + 3个逻辑仪表盘 -->
@@ -735,6 +742,18 @@ function recordDailyToPlayer() {
   border-radius: var(--radius-md);
   border: 1px solid var(--danger);
   background: rgba(239, 68, 68, 0.12);
+}
+.fallback-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.09);
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 .loading-box {
   padding: 40px;

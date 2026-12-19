@@ -20,13 +20,13 @@ export function useDrawPage() {
   let requestSeq = 0
 
   /** 拉取指定页。失败时留下原来的表，由页面提示这次没换成 */
-  async function load(index: number) {
+  async function load(index: number, force = false) {
     const seq = ++requestSeq
     loading.value = true
     failed.value = false
     failureText.value = ''
     try {
-      const page = await fetchPlwHistory(index, DRAW_PAGE_SIZE)
+      const page = await fetchPlwHistory(index, DRAW_PAGE_SIZE, { force })
       if (seq !== requestSeq) return
       pageIndex.value = index
       records.value = page.records
@@ -55,7 +55,7 @@ export function useDrawPage() {
 
   /** 再拉当前这一页 */
   function refresh() {
-    void load(pageIndex.value)
+    void load(pageIndex.value, true)
   }
 
   void load(1)

@@ -1,6 +1,11 @@
 import { computed, readonly, shallowRef, watch } from 'vue'
 
-import { fetchRecentPlwHistory, type PlwRecord } from '@/api/history'
+import {
+  fetchRecentPlwHistoryWithMeta,
+  readPersistentRecords,
+  type PlwDataSource,
+  type PlwRecord,
+} from '@/api/history'
 import { runFlatWeeklySim, type OddsTable } from '@/utils/betSimulator'
 import {
   buildBacktestRow,
@@ -30,9 +35,9 @@ import {
   type WinningSeedHit,
 } from '@/utils/fourDigitEngine'
 
-const CACHE_KEY = 'plw_recent_history_v5'
+const CACHE_KEY = 'plw_recent_history_v6'
 const SETTINGS_KEY = 'plw_sim_settings_v5'
-const CACHE_TTL_MS = 5 * 60 * 1000
+const CACHE_TTL_MS = 3 * 60 * 1000
 const MAX_EVAL = 245
 
 function cloneTiers(src: Record<Tier, Partial<TierBudget>>): Record<Tier, TierBudget> {
@@ -72,7 +77,11 @@ function loadSavedSettings(): Partial<PersistedSettings> {
 
 const saved = loadSavedSettings()
 
-const records = shallowRef<PlwRecord[]>([])
+const initialPersistent = readPersistentRecords()
+
+const records = shallowRef<PlwRecord[]>(initialPersistent)
+const dataSource = shallowRef<PlwDataSource>(initialPersistent.length > 0 ? 'cache' : 'sporttery')
+const isFallbackSource = shallowRef(false)
 const loading = shallowRef(false)
 const errorText = shallowRef('')
 const initialized = shallowRef(false)
@@ -167,13 +176,13 @@ watch(
   { deep: true },
 )
 
-function readCache(): PlwRecord[] | null {
+function readSessionCache(): { data: PlwRecord[]; source: PlwDataSource } | null {
   try {
     const raw = sessionStorage.getItem(CACHE_KEY)
     if (!raw) return null
-    const parsed = JSON.parse(raw) as { ts: number; data: PlwRecord[] }
+    const parsed = JSON.parse(raw) as { ts: number; data: PlwRecord[]; source?: PlwDataSource }
     if (Date.now() - parsed.ts > CACHE_TTL_MS || !Array.isArray(parsed.data) || parsed.data.length === 0) return null
-    return parsed.data
+    return { data: parsed.data, source: parsed.source ?? 'sporttery' }
   } catch {
     return null
   }
@@ -181,11 +190,13 @@ function readCache(): PlwRecord[] | null {
 
 async function loadHistory(force = false) {
   if (loading.value) return
-  if (!force && records.value.length > 0) return
+  if (!force && initialized.value && records.value.length > 0) return
   if (!force) {
-    const cached = readCache()
+    const cached = readSessionCache()
     if (cached) {
-      records.value = cached
+      records.value = cached.data
+      dataSource.value = cached.source
+      isFallbackSource.value = cached.source === 'snapshot' || cached.source === 'cache'
       initialized.value = true
       return
     }
@@ -193,20 +204,33 @@ async function loadHistory(force = false) {
   loading.value = true
   errorText.value = ''
   try {
-    const list = await fetchRecentPlwHistory(300)
-    if (list.length === 0) {
-      errorText.value = '暂未获取到历史开奖数据'
+    const res = await fetchRecentPlwHistoryWithMeta(300, force)
+    if (res.records.length === 0) {
+      if (records.value.length === 0) {
+        errorText.value = '暂未获取到历史开奖数据'
+      }
     } else {
-      records.value = list
+      records.value = res.records
+      dataSource.value = res.source
+      isFallbackSource.value = res.isFallback
       initialized.value = true
-      try {
-        sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data: list }))
-      } catch {
-        // ignore
+      if (!res.isFallback) {
+        try {
+          sessionStorage.setItem(
+            CACHE_KEY,
+            JSON.stringify({ ts: Date.now(), data: res.records, source: res.source }),
+          )
+        } catch {
+          // ignore
+        }
       }
     }
   } catch (err) {
-    errorText.value = err instanceof Error && err.message ? err.message : '拉取开奖数据失败'
+    if (records.value.length === 0) {
+      errorText.value = err instanceof Error && err.message ? err.message : '拉取开奖数据失败'
+    } else {
+      isFallbackSource.value = true
+    }
   } finally {
     loading.value = false
   }
@@ -537,6 +561,8 @@ export function useLotteryData() {
   return {
     records: readonly(records),
     latestRecord,
+    dataSource: readonly(dataSource),
+    isFallbackSource: readonly(isFallbackSource),
     loading: readonly(loading),
     errorText: readonly(errorText),
     tiers: readonly(tiers),
