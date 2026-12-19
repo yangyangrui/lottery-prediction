@@ -3,15 +3,15 @@ import { computed, ref } from 'vue'
 
 import RadialGauge from '@/components/RadialGauge.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
-import { TIER_NAMES, type Tier } from '@/utils/fourDigitEngine'
+import { DAILY_PROFILES, TIER_NAMES, type Tier } from '@/utils/fourDigitEngine'
 
 const {
   loading,
   dailyLedger,
   dailyLedgerLookback,
-  dailySeedMode,
+  dailyProfileId,
+  setDailyProfile,
   setDailyLedgerLookback,
-  toggleDailySeedMode,
 } = useLotteryData()
 
 const filterMode = ref<'all' | 'win' | 'big'>('all')
@@ -35,13 +35,13 @@ const bigWinCount = computed(
 
 const curveGeo = computed(() => {
   const pts = dailyLedger.value?.curve ?? []
-  if (pts.length === 0) return { line: '', area: '', zeroY: 75 }
+  if (pts.length === 0) return { line: '', area: '', zeroY: 70 }
   const vals = [0, ...pts.map((p) => p.cum)]
   const min = Math.min(...vals)
   const max = Math.max(...vals)
   const span = Math.max(100, max - min)
   const W = 760
-  const H = 148
+  const H = 140
   const pL = 12
   const pR = 12
   const pT = 12
@@ -84,14 +84,26 @@ function signedMoney(v: number) {
     <div class="page-inner">
       <section class="panel top-bar">
         <div>
-          <div class="eyebrow">DAILY RECOMMENDATION LEDGER · 每日推荐历史模拟账本</div>
-          <h2>严格按「每日推荐 20 注」逐期跟打回放</h2>
+          <div class="eyebrow">DAILY RECOMMENDATION LEDGER · 每日推荐历史回放</div>
+          <h2>纯逻辑正交覆盖 · 逐期模拟账本</h2>
           <p class="sub">
-            还原每一期开奖前系统给出的每日推荐方案（三字10注x2 + 二字8注x1 + 四字2注x1），完整展示每期怎么打的、中了哪几注与累计盈亏。
+            无随机种子、无八卦噪声。自由切换配比策略，对比「理论有奖率」与「历史实测有奖率」，点开任意期查看当时完整的 20 注打法。
           </p>
         </div>
 
         <div class="ctrl-group">
+          <div class="seg">
+            <button
+              v-for="pf in DAILY_PROFILES"
+              :key="pf.id"
+              type="button"
+              class="seg-btn"
+              :class="{ 'is-on': dailyProfileId === pf.id }"
+              @click="setDailyProfile(pf.id)"
+            >
+              {{ pf.shortLabel }}
+            </button>
+          </div>
           <div class="seg">
             <button
               v-for="n in [14, 30, 60, 100]"
@@ -101,12 +113,9 @@ function signedMoney(v: number) {
               :class="{ 'is-on': dailyLedgerLookback === n }"
               @click="setDailyLedgerLookback(n)"
             >
-              近{{ n }}期
+              {{ n }}期
             </button>
           </div>
-          <button type="button" class="chip-btn is-on" @click="toggleDailySeedMode">
-            模式：{{ dailySeedMode === 'fixed' ? '固定种子 #8' : '每期随机种子' }}
-          </button>
         </div>
       </section>
 
@@ -118,9 +127,17 @@ function signedMoney(v: number) {
             :value="dailyLedger.winRatePct"
             :max="25"
             :display="`${dailyLedger.winRatePct}%`"
-            label="有奖期率"
-            :sub="`${dailyLedger.winDraws} / ${dailyLedger.sampleDraws} 期中奖`"
+            label="实测有奖期率"
+            :sub="`${dailyLedger.winDraws} / ${dailyLedger.sampleDraws} 期命中`"
             color="#f59e0b"
+          />
+          <RadialGauge
+            :value="dailyLedger.theoryHitRatePct"
+            :max="25"
+            :display="`${dailyLedger.theoryHitRatePct}%`"
+            label="理论有奖期率"
+            :sub="`平均 ${dailyLedger.avgDrawsPerHit} 期中1次`"
+            color="#38bdf8"
           />
           <div class="kpi-card mono">
             <span>累计净盈亏 / ROI</span>
@@ -128,25 +145,20 @@ function signedMoney(v: number) {
               {{ signedMoney(dailyLedger.netProfit) }}
               <small>({{ dailyLedger.roi >= 0 ? '+' : '' }}{{ (dailyLedger.roi * 100).toFixed(1) }}%)</small>
             </strong>
-            <small class="muted">总投 ¥{{ dailyLedger.totalCost.toLocaleString() }} · 总奖 ¥{{ dailyLedger.totalPrize.toLocaleString() }}</small>
+            <small class="muted">投 ¥{{ dailyLedger.totalCost.toLocaleString() }} · 奖 ¥{{ dailyLedger.totalPrize.toLocaleString() }}</small>
           </div>
           <div class="kpi-card mono">
-            <span>各档累计命中注数</span>
+            <span>各档命中注数</span>
             <strong class="gold">
               二{{ dailyLedger.hitsByTier[2] }} · 三{{ dailyLedger.hitsByTier[3] }} · 四{{ dailyLedger.hitsByTier[4] }}
             </strong>
-            <small class="muted">范围 {{ dailyLedger.startPeriod }} ~ {{ dailyLedger.endPeriod }}</small>
-          </div>
-          <div class="kpi-card mono">
-            <span>每期固定投入</span>
-            <strong>¥{{ dailyLedger.costPerDraw }} / 期</strong>
-            <small class="muted">核心4码 · 运气20% · 游程门控</small>
+            <small class="muted">{{ dailyLedger.startPeriod }} ~ {{ dailyLedger.endPeriod }}（¥{{ dailyLedger.costPerDraw }}/期）</small>
           </div>
         </section>
 
         <section class="panel">
-          <div class="eyebrow">CUMULATIVE P&L · 每日推荐累计盈亏走势</div>
-          <svg viewBox="0 0 760 148" class="curve-svg">
+          <div class="eyebrow">CUMULATIVE P&amp;L · 累计盈亏走势（{{ dailyLedger.profileName }}）</div>
+          <svg viewBox="0 0 760 140" class="curve-svg">
             <defs>
               <linearGradient id="dlFill" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28" />
@@ -166,13 +178,13 @@ function signedMoney(v: number) {
                 全部 ({{ dailyLedger.sampleDraws }})
               </button>
               <button type="button" class="chip-btn" :class="{ 'is-on': filterMode === 'win' }" @click="filterMode = 'win'">
-                仅看中奖期 ({{ dailyLedger.winDraws }})
+                中奖期 ({{ dailyLedger.winDraws }})
               </button>
               <button type="button" class="chip-btn" :class="{ 'is-on': filterMode === 'big' }" @click="filterMode = 'big'">
-                仅看三/四字大奖 ({{ bigWinCount }})
+                三/四字 ({{ bigWinCount }})
               </button>
             </div>
-            <input v-model="search" type="search" class="field-input search-in" placeholder="搜期号 / 日期 / 开奖号" />
+            <input v-model="search" type="search" class="field-input search-in" placeholder="搜期号 / 日期 / 号码" />
           </div>
 
           <div class="ledger-list">
@@ -197,21 +209,14 @@ function signedMoney(v: number) {
                 <div class="col-how">
                   <div class="how-top mono">
                     <span class="how-tag">{{ r.zoneSummary }}</span>
-                    <span class="how-tag">种子#{{ r.seed }}</span>
-                    <span class="how-tag">运气{{ r.luckPct }}%</span>
+                    <span class="how-tag">核心4码 · 正交去重</span>
                   </div>
                   <div class="how-sub muted">{{ r.runsReason }}</div>
-                  <div v-if="r.hexagramSummary" class="how-hex">☯ {{ r.hexagramSummary }}</div>
                 </div>
 
                 <div class="col-hit mono">
                   <template v-if="r.matchedLines.length > 0">
-                    <span
-                      v-for="ml in r.matchedLines"
-                      :key="ml.code5"
-                      class="hit-pill"
-                      :class="`is-t${ml.tier}`"
-                    >
+                    <span v-for="ml in r.matchedLines" :key="ml.code5" class="hit-pill" :class="`is-t${ml.tier}`">
                       {{ fmtMatchedTag(ml) }}
                     </span>
                   </template>
@@ -224,14 +229,14 @@ function signedMoney(v: number) {
                 </div>
 
                 <div class="col-act">
-                  <span class="look-btn">{{ expandedPeriod === r.period ? '收起' : '看20注' }}</span>
+                  <span class="look-btn">{{ expandedPeriod === r.period ? '收起' : '看明细' }}</span>
                 </div>
               </button>
 
               <div v-if="expandedPeriod === r.period" class="l-detail mono">
                 <div class="det-head">
-                  <span>第 {{ r.period }} 期每日推荐完整 20 注（三字10注x2 + 二字8注x1 + 四字2注x1，成本 ¥{{ r.cost }}）</span>
-                  <span v-if="r.prize > 0" class="green">中奖 ¥{{ r.prize.toLocaleString() }}</span>
+                  <span>第 {{ r.period }} 期完整 {{ r.lines.length }} 注（成本 ¥{{ r.cost }}）</span>
+                  <span v-if="r.prize > 0" class="green">奖金 ¥{{ r.prize.toLocaleString() }}</span>
                 </div>
                 <div class="det-codes">
                   <span
@@ -257,31 +262,32 @@ function signedMoney(v: number) {
 .page-scroll {
   height: 100%;
   overflow-y: auto;
-  padding: 18px 20px 28px;
+  overflow-x: hidden;
+  padding: 16px 18px 28px;
 }
 .page-inner {
-  max-width: 1260px;
+  max-width: 1240px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 .panel {
   background: var(--surface-glass);
   backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 16px 18px;
+  padding: 15px 16px;
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
 }
 .eyebrow {
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: var(--text-muted);
 }
 .top-bar {
@@ -302,7 +308,7 @@ function signedMoney(v: number) {
 .ctrl-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .seg {
@@ -314,10 +320,11 @@ function signedMoney(v: number) {
   gap: 3px;
 }
 .seg-btn {
-  padding: 5px 11px;
+  padding: 5px 10px;
   font-size: 12px;
   border-radius: 4px;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 .seg-btn.is-on {
   background: var(--accent-soft);
@@ -326,7 +333,7 @@ function signedMoney(v: number) {
 }
 .kpi-strip {
   display: grid;
-  grid-template-columns: 220px repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 .kpi-card {
@@ -337,18 +344,18 @@ function signedMoney(v: number) {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
 }
 .kpi-card span {
   font-size: 11px;
   color: var(--text-muted);
 }
 .kpi-card strong {
-  font-size: 18px;
+  font-size: 17px;
 }
 .curve-svg {
   width: 100%;
-  height: 148px;
+  height: 140px;
   display: block;
   background: rgba(7, 11, 20, 0.55);
   border-radius: var(--radius-md);
@@ -368,7 +375,7 @@ function signedMoney(v: number) {
 .search-in {
   padding: 6px 10px;
   font-size: 12px;
-  width: 210px;
+  width: 200px;
 }
 .ledger-list {
   display: flex;
@@ -391,9 +398,9 @@ function signedMoney(v: number) {
 .l-summary {
   width: 100%;
   text-align: left;
-  padding: 10px 14px;
+  padding: 10px 12px;
   display: grid;
-  grid-template-columns: 92px 148px 1.6fr 165px 115px 62px;
+  grid-template-columns: 92px 142px 1.5fr 155px 110px 58px;
   align-items: center;
   gap: 10px;
 }
@@ -407,8 +414,8 @@ function signedMoney(v: number) {
   gap: 4px;
 }
 .mini-ball {
-  width: 24px;
-  height: 24px;
+  width: 23px;
+  height: 23px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -444,10 +451,6 @@ function signedMoney(v: number) {
 .how-sub {
   font-size: 11px;
 }
-.how-hex {
-  font-size: 11px;
-  color: #c4b5fd;
-}
 .col-hit {
   display: flex;
   flex-wrap: wrap;
@@ -477,19 +480,21 @@ function signedMoney(v: number) {
   align-items: flex-end;
   gap: 2px;
   font-size: 13px;
+  white-space: nowrap;
 }
 .col-act {
   text-align: right;
 }
 .look-btn {
   font-size: 11px;
-  padding: 3px 8px;
+  padding: 3px 7px;
   border-radius: 4px;
   border: 1px solid var(--border);
   color: var(--accent);
+  white-space: nowrap;
 }
 .l-detail {
-  padding: 10px 14px 14px;
+  padding: 10px 12px 12px;
   border-top: 1px solid var(--border-subtle);
   background: rgba(17, 24, 39, 0.65);
   display: flex;
@@ -507,7 +512,7 @@ function signedMoney(v: number) {
 .det-codes {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 .d-pill {
   padding: 3px 7px;
@@ -551,12 +556,12 @@ function signedMoney(v: number) {
 .red {
   color: var(--danger);
 }
-@media (max-width: 980px) {
+@media (max-width: 1020px) {
   .kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .l-summary {
-    grid-template-columns: 90px 1fr auto;
+    grid-template-columns: 88px 1fr auto;
   }
   .col-how,
   .col-hit {
@@ -565,10 +570,30 @@ function signedMoney(v: number) {
 }
 @media (max-width: 640px) {
   .page-scroll {
+    padding: 10px 10px 24px;
+  }
+  .panel {
     padding: 12px;
   }
   .kpi-strip {
     grid-template-columns: 1fr;
+  }
+  .search-in {
+    width: 100%;
+  }
+  .l-summary {
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+  }
+  .col-open {
+    grid-column: 1 / -1;
+  }
+  .col-act {
+    display: none;
+  }
+  .seg {
+    max-width: 100%;
+    overflow-x: auto;
   }
 }
 </style>

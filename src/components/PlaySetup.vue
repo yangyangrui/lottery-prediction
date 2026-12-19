@@ -62,7 +62,6 @@ const FACTOR_ITEMS: Array<{ key: keyof FactorSwitches; label: string; tip: strin
   { key: 'amplitude', label: '走势振幅', tip: '按近60期相邻两期跳动幅度 |下期-上期| 走势分布打分' },
   { key: 'markov', label: '马尔可夫转移', tip: '上期数字到下期数字的同位/跨位历史转移概率' },
   { key: 'omissionRevert', label: '欠出遗漏', tip: '45期欠出均值回归 + 5~20期黄金遗漏回补' },
-  { key: 'ichingMeihua', label: '梅花易数', tip: '邵雍梅花易数起卦 + 体用五行生克 + 河图生成数微调（仅占12%权重，娱乐性质）' },
   { key: 'patternFilter', label: '形态过滤(和跨AC)', tip: '剔除豹子、极端和值与低AC废号' },
 ]
 

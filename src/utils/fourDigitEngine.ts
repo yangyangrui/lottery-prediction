@@ -36,8 +36,6 @@ export interface FactorSwitches {
   markov: boolean
   /** 45期欠出均值回归 + 5~20期黄金遗漏回补 */
   omissionRevert: boolean
-  /** 周易梅花易数：邵雍先天八卦起卦 + 体用五行生克 + 河图生成数微调 */
-  ichingMeihua: boolean
   /** 组合形态过滤：去豹子、黄金和值/跨度/AC */
   patternFilter: boolean
 }
@@ -47,8 +45,79 @@ export const DEFAULT_FACTORS: FactorSwitches = {
   amplitude: true,
   markov: true,
   omissionRevert: true,
-  ichingMeihua: true,
   patternFilter: true,
+}
+
+export type DailyProfileId = 'freq' | 'balanced' | 'p2_cover'
+
+export interface DailyProfileSpec {
+  id: DailyProfileId
+  name: string
+  shortLabel: string
+  desc: string
+  tiers: Record<Tier, TierBudget>
+}
+
+export const DAILY_PROFILES: readonly DailyProfileSpec[] = [
+  {
+    id: 'freq',
+    name: '稳健高频（二字16 + 三字4）',
+    shortLabel: '高频稳健',
+    desc: '提升命中期率到约 15%（平均 6~7 期中 1 次），兼顾三字博奖',
+    tiers: {
+      2: { enabled: true, count: 16, mult: 1 },
+      3: { enabled: true, count: 4, mult: 1 },
+      4: { enabled: false, count: 0, mult: 1 },
+      5: { enabled: false, count: 0, mult: 1 },
+    },
+  },
+  {
+    id: 'p2_cover',
+    name: '纯二字覆盖（二字20）',
+    shortLabel: '纯二字20',
+    desc: '单期理论有奖率最高约 18.2%（平均 5~6 期中 1 次），波动最小',
+    tiers: {
+      2: { enabled: true, count: 20, mult: 1 },
+      3: { enabled: false, count: 0, mult: 1 },
+      4: { enabled: false, count: 0, mult: 1 },
+      5: { enabled: false, count: 0, mult: 1 },
+    },
+  },
+  {
+    id: 'balanced',
+    name: '三字主力（三字10x2 + 二字8 + 四字2）',
+    shortLabel: '三字主力',
+    desc: '保留你设定的三字主力倍投，单期理论有奖率约 8.7%（平均 11~12 期中 1 次）',
+    tiers: {
+      2: { enabled: true, count: 8, mult: 1 },
+      3: { enabled: true, count: 10, mult: 2 },
+      4: { enabled: true, count: 2, mult: 1 },
+      5: { enabled: false, count: 0, mult: 1 },
+    },
+  },
+] as const
+
+/** 计算任意档位注数配置的理论单期至少中1注概率 (%) 与理论平均中奖间隔期数 */
+export function calcTheoreticalHitStats(tiers: Record<Tier, TierBudget>): {
+  theoryHitRatePct: number
+  avgDrawsPerHit: number
+  totalBets: number
+} {
+  let missProb = 1
+  let totalBets = 0
+  for (const t of ALL_TIERS) {
+    const cfg = tiers[t]
+    if (!cfg.enabled || cfg.count <= 0) continue
+    totalBets += cfg.count
+    const pSingle = 1 / Math.pow(10, t)
+    missProb *= Math.pow(1 - pSingle, cfg.count)
+  }
+  const hitProb = Math.max(0, 1 - missProb)
+  return {
+    theoryHitRatePct: Number((hitProb * 100).toFixed(1)),
+    avgDrawsPerHit: hitProb > 0 ? Number((1 / hitProb).toFixed(1)) : 0,
+    totalBets,
+  }
 }
 
 export interface TierBudget {
@@ -88,22 +157,7 @@ export interface DigitInfo {
   score: number
   omit: number
   cnt45: number
-  tag: '欠出回补' | '斜连邻重' | '振幅契合' | '转移强' | '易数旺气' | '常态'
-}
-
-export interface MeihuaHexagramInfo {
-  /** 上卦名与符号，如 "离☲(火)" */
-  upperLabel: string
-  /** 下卦名与符号，如 "坎☵(水)" */
-  lowerLabel: string
-  /** 动爻 1..6 */
-  movingLine: number
-  /** 体用生克关系，如 "用生体·大吉" / "体用比和·吉" / "用克体·取通关" */
-  relationLabel: string
-  /** 河图当旺数字，如 [1, 6, 4, 9] */
-  luckyDigits: number[]
-  /** 简短卦象断语 */
-  summary: string
+  tag: '欠出回补' | '斜连邻重' | '振幅契合' | '转移强' | '常态'
 }
 
 export interface PositionDetail {
@@ -286,119 +340,10 @@ function positionTemplates(posCount: number, k: number): number[][] {
   return out
 }
 
-// 邵雍先天八卦：1乾(金) 2兑(金) 3离(火) 4震(木) 5巽(木) 6坎(水) 7艮(土) 8坤(土)
-const BAGUA_NAMES = ['坤☷', '乾☰', '兑☱', '离☲', '震☳', '巽☴', '坎☵', '艮☶', '坤☷'] as const
-// 五行：0金 1木 2水 3火 4土
-const BAGUA_ELEM = [4, 0, 0, 3, 1, 1, 2, 4, 4] as const
-const ELEM_NAMES = ['金', '木', '水', '火', '土'] as const
-const ELEM_GENERATES: Record<number, number> = { 0: 2, 2: 1, 1: 3, 3: 4, 4: 0 }
-const ELEM_OVERCOMES: Record<number, number> = { 0: 1, 1: 4, 4: 2, 2: 3, 3: 0 }
-// 河图生成数：一六共宗水、二七同道火、三八为朋木、四九作友金、五十同途土
-const HETU_ELEM_DIGITS: Record<number, readonly [number, number]> = {
-  0: [4, 9],
-  1: [3, 8],
-  2: [1, 6],
-  3: [2, 7],
-  4: [5, 0],
-}
-
-/**
- * 邵雍《梅花易数》起卦：以开奖日年月日 + 目标期号 + 上期落球数起本卦与动爻，推演体用生克与河图当旺数
- */
-export function computeMeihuaHexagram(prevRec: PlwRecord, targetPeriod?: string): MeihuaHexagramInfo {
-  const dayParts = (prevRec.day || '2026-12-18').split('-').map((x) => Number(x) || 1)
-  const pStr = targetPeriod || prevRec.nextPeriod || prevRec.period
-  const pNum = Number(String(pStr).slice(-3)) || 1
-  const dSum1 = prevRec.digits[0] + prevRec.digits[1]
-  const dSum2 = prevRec.digits[2] + prevRec.digits[3] + prevRec.digits[4]
-
-  const upper = ((dayParts[0] + dayParts[1] + dayParts[2] + dSum1) % 8) || 8
-  const lower = ((pNum + dSum2) % 8) || 8
-  const movingLine = ((upper + lower + (pNum % 10)) % 6) || 6
-
-  const tiGua = movingLine > 3 ? lower : upper
-  const yongGua = movingLine > 3 ? upper : lower
-  const tiElem = BAGUA_ELEM[tiGua]
-  const yongElem = BAGUA_ELEM[yongGua]
-
-  let parentOfTi = 0
-  for (let e = 0; e < 5; e += 1) {
-    if (ELEM_GENERATES[e] === tiElem) parentOfTi = e
-  }
-
-  let relationLabel = '体用比和·平吉'
-  let luckySet = new Set<number>([...HETU_ELEM_DIGITS[tiElem], ...HETU_ELEM_DIGITS[parentOfTi]])
-
-  if (ELEM_GENERATES[yongElem] === tiElem) {
-    relationLabel = `用(${ELEM_NAMES[yongElem]})生体(${ELEM_NAMES[tiElem]})·生旺吉`
-    luckySet = new Set<number>([...HETU_ELEM_DIGITS[tiElem], ...HETU_ELEM_DIGITS[yongElem]])
-  } else if (tiElem === yongElem) {
-    relationLabel = `体用比和(${ELEM_NAMES[tiElem]})·顺遂`
-  } else if (ELEM_OVERCOMES[tiElem] === yongElem) {
-    relationLabel = `体(${ELEM_NAMES[tiElem]})克用(${ELEM_NAMES[yongElem]})·主吉`
-  } else if (ELEM_GENERATES[tiElem] === yongElem) {
-    relationLabel = `体(${ELEM_NAMES[tiElem]})生用(${ELEM_NAMES[yongElem]})·宜补印(${ELEM_NAMES[parentOfTi]})`
-  } else if (ELEM_OVERCOMES[yongElem] === tiElem) {
-    const bridge = ELEM_GENERATES[yongElem]
-    relationLabel = `用(${ELEM_NAMES[yongElem]})克体(${ELEM_NAMES[tiElem]})·取${ELEM_NAMES[bridge]}通关`
-    luckySet = new Set<number>([...HETU_ELEM_DIGITS[bridge], ...HETU_ELEM_DIGITS[tiElem]])
-  }
-
-  const luckyDigits = [...luckySet]
-  const upperLabel = `${BAGUA_NAMES[upper]}(${ELEM_NAMES[BAGUA_ELEM[upper]]})`
-  const lowerLabel = `${BAGUA_NAMES[lower]}(${ELEM_NAMES[BAGUA_ELEM[lower]]})`
-
-  return {
-    upperLabel,
-    lowerLabel,
-    movingLine,
-    relationLabel,
-    luckyDigits,
-    summary: `上${upperLabel} 下${lowerLabel} · 动${movingLine}爻 · ${relationLabel} · 河图旺数 ${luckyDigits.join('/')}`,
-  }
-}
-
-function meihuaPosDistribution(prevRec: PlwRecord, targetPeriod: string, pos: number): number[] {
-  const dayParts = (prevRec.day || '2026-12-18').split('-').map((x) => Number(x) || 1)
-  const pNum = Number(String(targetPeriod).slice(-3)) || 1
-  const dSum1 = prevRec.digits[0] + prevRec.digits[1]
-  const dSum2 = prevRec.digits[2] + prevRec.digits[3] + prevRec.digits[4]
-
-  const upper = ((dayParts[0] + dayParts[1] + dayParts[2] + dSum1 + pos) % 8) || 8
-  const lower = ((pNum + dSum2 + pos) % 8) || 8
-  const moving = ((upper + lower + (pNum % 10) + pos) % 6) || 6
-
-  const tiGua = moving > 3 ? lower : upper
-  const yongGua = moving > 3 ? upper : lower
-  const tiElem = BAGUA_ELEM[tiGua]
-  const yongElem = BAGUA_ELEM[yongGua]
-
-  let parentOfTi = 0
-  for (let e = 0; e < 5; e += 1) {
-    if (ELEM_GENERATES[e] === tiElem) parentOfTi = e
-  }
-
-  const weights = new Array<number>(10).fill(1.0)
-  for (const d of HETU_ELEM_DIGITS[tiElem]) weights[d] += 0.35
-  for (const d of HETU_ELEM_DIGITS[parentOfTi]) weights[d] += 0.45
-
-  if (ELEM_GENERATES[yongElem] === tiElem || yongElem === tiElem) {
-    for (const d of HETU_ELEM_DIGITS[yongElem]) weights[d] += 0.35
-  } else if (ELEM_OVERCOMES[yongElem] === tiElem) {
-    const bridge = ELEM_GENERATES[yongElem]
-    for (const d of HETU_ELEM_DIGITS[bridge]) weights[d] += 0.5
-    for (const d of HETU_ELEM_DIGITS[yongElem]) weights[d] -= 0.2
-  }
-  weights[upper % 10] += 0.2
-  weights[lower % 10] += 0.2
-  return norm(weights)
-}
-
 function computePosDetail(
   train: PlwRecord[],
   pos: number,
   factors: FactorSwitches,
-  targetPeriod?: string,
 ): PositionDetail {
   const n = train.length
   const s = train.map((r) => r.digits[pos])
@@ -461,21 +406,11 @@ function computePosDetail(
   }
   const pAmp = norm(Array.from({ length: 10 }, (_, d) => ampCnt[Math.abs(d - prev1)]))
 
-  // 5. 周易梅花易数河图五行微调（作为正交扰动打破同质化并列）
-  const lastRec = n >= 1 ? train[n - 1] : null
-  const effTargetPeriod =
-    targetPeriod || (lastRec ? lastRec.nextPeriod || String((Number(lastRec.period) || 0) + 1) : '1')
-  const pIChing =
-    factors.ichingMeihua && lastRec
-      ? meihuaPosDistribution(lastRec, effTargetPeriod, pos)
-      : new Array<number>(10).fill(0.1)
-
   const active: Array<{ w: number; dist: number[] }> = []
-  if (factors.diagonalNeighbor) active.push({ w: 0.27, dist: pDiag })
-  if (factors.amplitude) active.push({ w: 0.22, dist: pAmp })
-  if (factors.markov) active.push({ w: 0.22, dist: pMarkov })
-  if (factors.omissionRevert) active.push({ w: 0.17, dist: pRev })
-  if (factors.ichingMeihua) active.push({ w: 0.12, dist: pIChing })
+  if (factors.diagonalNeighbor) active.push({ w: 0.30, dist: pDiag })
+  if (factors.amplitude) active.push({ w: 0.25, dist: pAmp })
+  if (factors.markov) active.push({ w: 0.25, dist: pMarkov })
+  if (factors.omissionRevert) active.push({ w: 0.20, dist: pRev })
 
   let probs: number[]
   if (active.length === 0) {
@@ -497,7 +432,6 @@ function computePosDetail(
       else if (factors.amplitude && pAmp[d] >= 0.13) tag = '振幅契合'
       else if (factors.markov && pMarkov[d] >= 0.12) tag = '转移强'
       else if (factors.omissionRevert && (cnt45[d] <= 3 || (omit[d] >= 6 && omit[d] <= 20))) tag = '欠出回补'
-      else if (factors.ichingMeihua && pIChing[d] >= 0.125) tag = '易数旺气'
       return { digit: d, prob, score: Math.round((prob / maxP) * 100), omit: omit[d], cnt45: cnt45[d], tag }
     })
     .sort((a, b) => b.prob - a.prob || a.digit - b.digit)
@@ -508,9 +442,8 @@ function computePosDetail(
 export function computePositionDetails(
   train: PlwRecord[],
   factors: FactorSwitches,
-  targetPeriod?: string,
 ): PositionDetail[] {
-  return [0, 1, 2, 3, 4].map((p) => computePosDetail(train, p, factors, targetPeriod))
+  return [0, 1, 2, 3, 4].map((p) => computePosDetail(train, p, factors))
 }
 
 function scoreCombo(
@@ -1186,10 +1119,7 @@ export interface DailyLedgerRow {
   posZones: PosZonePrefs
   zoneSummary: string
   runsReason: string
-  seed: number
-  luckPct: number
   codesPerPos: number
-  hexagramSummary: string
   lines: PositionedBetLine[]
   matchedLines: PositionedBetLine[]
   cost: number
@@ -1200,11 +1130,14 @@ export interface DailyLedgerRow {
 }
 
 export interface DailyLedgerReport {
+  profileId: DailyProfileId
+  profileName: string
   sampleDraws: number
   startPeriod: string
   endPeriod: string
-  seedMode: 'fixed' | 'rotating'
   costPerDraw: number
+  theoryHitRatePct: number
+  avgDrawsPerHit: number
   totalCost: number
   totalPrize: number
   netProfit: number
@@ -1219,35 +1152,203 @@ export interface DailyLedgerReport {
 }
 
 /**
- * 严格因果回放「每日推荐模拟单」：逐期按当期开奖前的算法给出每日推荐 20 注并核对真实开奖
+ * 纯逻辑正交覆盖缩水引擎（无随机种子、无 Gumbel 噪声）：
+ * 1. 每位按游程门控取核心 4 码（常态高低混防误杀，连出>=3期反向纠偏）
+ * 2. 在全部定位模板（二字定6种、三字定4种、四字定1种）内展开合法组合并过滤极端形态
+ * 3. 贪心正交去重挑选：惩罚同一模板扎堆、同一(位,数字)过度复用、高度雷同组合，最大化分散覆盖面
+ */
+export function buildDeterministicCoveragePrediction(
+  details: PositionDetail[],
+  tiers: Record<Tier, TierBudget>,
+  posZones: PosZonePrefs,
+  targetPeriod: string,
+  codesPerPos = 4,
+  hlStats?: CausalHighLowStats,
+): MixedPrediction {
+  const n = Math.max(3, Math.min(5, Math.trunc(codesPerPos)))
+  const corePicks: number[][] = []
+  const highPicks: number[][] = []
+  const lowPicks: number[][] = []
+
+  for (let pos = 0; pos < 5; pos += 1) {
+    const rankedDigits = details[pos].ranked.map((x) => x.digit)
+    const highZone = rankedDigits.slice(0, 5)
+    const lowZone = rankedDigits.slice(5, 10)
+    const zonePref = posZones[pos] ?? 'auto'
+
+    let hCount = n
+    if (zonePref === 'high') hCount = n
+    else if (zonePref === 'low') hCount = 0
+    else {
+      const share = hlStats?.posNextHighProb?.[pos] ?? hlStats?.posHighRates?.[pos] ?? 0.52
+      hCount = Math.max(1, Math.min(n - 1, Math.round(n * share)))
+    }
+    const lCount = n - hCount
+    const pickedH = highZone.slice(0, hCount)
+    // 低区按概率由高到低取前 lCount 个（不再取倒数第一的垫底冷号）
+    const pickedL = lowZone.slice(0, lCount)
+    highPicks.push(pickedH)
+    lowPicks.push(pickedL)
+    corePicks.push([...pickedH, ...pickedL])
+  }
+
+  const byTier: Record<Tier, PositionedBetLine[]> = { 2: [], 3: [], 4: [], 5: [] }
+
+  for (const tier of ALL_TIERS) {
+    const cfg = tiers[tier]
+    if (!cfg.enabled || cfg.count <= 0) continue
+    const tierScope = tier === 5 ? 5 : 4
+    const templates = positionTemplates(tierScope, tier)
+    const perPosLimit = tier >= 4 ? Math.min(4, n) : n
+
+    interface Cand {
+      pat: [number | null, number | null, number | null, number | null, number | null]
+      code5: string
+      posLabel: string
+      tplKey: string
+      baseScore: number
+      taken: boolean
+    }
+    const cands: Cand[] = []
+    const seen = new Set<string>()
+
+    for (const tpl of templates) {
+      const posLabel = tier === 5 ? '五字定' : `${tpl.map((p) => FIVE_POSITIONS[p]).join('')}定`
+      const tplKey = tpl.join('')
+      let acc: number[][] = [[]]
+      for (const pos of tpl) {
+        const digits = corePicks[pos].slice(0, perPosLimit)
+        const next: number[][] = []
+        for (const pre of acc) for (const d of digits) next.push([...pre, d])
+        acc = next
+      }
+      for (const combo of acc) {
+        const pat: [number | null, number | null, number | null, number | null, number | null] = [
+          null,
+          null,
+          null,
+          null,
+          null,
+        ]
+        for (let i = 0; i < tpl.length; i += 1) pat[tpl[i]] = combo[i]
+        const code5 = pat.map((v) => (v === null ? 'X' : String(v))).join('')
+        if (seen.has(code5)) continue
+        seen.add(code5)
+        const baseScore = scoreCombo(pat, details, true)
+        cands.push({ pat, code5, posLabel, tplKey, baseScore, taken: false })
+      }
+    }
+
+    // 贪心正交覆盖选择：均衡分布模板与各位数字，避免所有注单同生共死
+    const chosen: Cand[] = []
+    const tplUsed = new Map<string, number>()
+    const posDigitUsed: Array<Map<number, number>> = [new Map(), new Map(), new Map(), new Map(), new Map()]
+
+    while (chosen.length < cfg.count && chosen.length < cands.length) {
+      let bestIdx = -1
+      let bestScore = -1e9
+      for (let i = 0; i < cands.length; i += 1) {
+        const c = cands[i]
+        if (c.taken) continue
+        // 模板均衡惩罚：鼓励覆盖所有位置组合
+        let penalty = (tplUsed.get(c.tplKey) ?? 0) * 0.42
+        // 同位同码复用惩罚：避免多位投注全押在同一个数字上
+        for (let p = 0; p < tierScope; p += 1) {
+          const d = c.pat[p]
+          if (d !== null) penalty += (posDigitUsed[p].get(d) ?? 0) * 0.18
+        }
+        // 高重叠惩罚（对 3/4 字定，惩罚与已选注重合 >= tier-1 位的组合）
+        if (tier >= 3) {
+          for (const prev of chosen) {
+            let shared = 0
+            for (let p = 0; p < tierScope; p += 1) {
+              if (c.pat[p] !== null && c.pat[p] === prev.pat[p]) shared += 1
+            }
+            if (shared >= tier - 1) penalty += 0.55
+          }
+        }
+        const adj = c.baseScore - penalty
+        if (adj > bestScore) {
+          bestScore = adj
+          bestIdx = i
+        }
+      }
+      if (bestIdx < 0) break
+      const picked = cands[bestIdx]
+      picked.taken = true
+      chosen.push(picked)
+      tplUsed.set(picked.tplKey, (tplUsed.get(picked.tplKey) ?? 0) + 1)
+      for (let p = 0; p < tierScope; p += 1) {
+        const d = picked.pat[p]
+        if (d !== null) posDigitUsed[p].set(d, (posDigitUsed[p].get(d) ?? 0) + 1)
+      }
+    }
+
+    const maxS = chosen.length > 0 ? Math.max(...chosen.map((x) => x.baseScore)) : 0
+    const safeMult = Math.max(1, Math.trunc(cfg.mult || 1))
+    byTier[tier] = chosen.map((item) => ({
+      tier,
+      code4: item.code5.slice(0, 4),
+      code5: item.code5,
+      posLabel: item.posLabel,
+      pattern: item.pat,
+      score: Math.max(50, Math.round(Math.exp((item.baseScore - maxS) * 0.35) * 100)),
+      mult: safeMult,
+    }))
+  }
+
+  const lines = [...byTier[2], ...byTier[3], ...byTier[4], ...byTier[5]]
+  const parts: string[] = []
+  for (const t of ALL_TIERS) {
+    if (byTier[t].length > 0) {
+      const m = Math.max(1, Math.trunc(tiers[t].mult || 1))
+      parts.push(`${TIER_NAMES[t]}${byTier[t].length}注(x${m})`)
+    }
+  }
+  const summaryLabel = parts.length > 0 ? parts.join(' + ') : '未启用任何档位'
+  const posLabels = [...new Set(lines.map((l) => l.posLabel))]
+  const focusSummary = posLabels.slice(0, 4).join(' / ') + (posLabels.length > 4 ? ' …' : '')
+
+  return {
+    targetPeriod,
+    corePicks,
+    highPicks,
+    lowPicks,
+    byTier,
+    lines,
+    totalCombos: lines.length,
+    focusSummary: focusSummary || '—',
+    summaryLabel,
+  }
+}
+
+export function getDailyProfileSpec(id?: DailyProfileId): DailyProfileSpec {
+  return DAILY_PROFILES.find((p) => p.id === id) ?? DAILY_PROFILES[0]
+}
+
+/**
+ * 严格因果回放「每日推荐模拟单」（纯逻辑正交覆盖，无随机种子）：
+ * 逐期按开奖前历史计算 20 注并核对真实开奖结果
  */
 export function buildDailyLedger(
   chronological: PlwRecord[],
   detailsByT: Map<number, PositionDetail[]>,
   opts: {
     lookback?: number
-    seedMode?: 'fixed' | 'rotating'
+    profileId?: DailyProfileId
     unitPrice?: number
     odds?: Record<Tier, number>
-    fixedSeed?: number
   } = {},
 ): DailyLedgerReport | null {
   const len = chronological.length
   if (len < 35) return null
   const lookback = Math.max(7, Math.min(200, opts.lookback ?? 60))
-  const seedMode = opts.seedMode ?? 'fixed'
+  const profile = getDailyProfileSpec(opts.profileId)
   const unitPrice = opts.unitPrice ?? 1
   const odds = opts.odds ?? { 2: 95, 3: 950, 4: 9500, 5: 50000 }
-  const fixedSeed = opts.fixedSeed ?? DEFAULT_FIXED_DAILY_SEED
+  const theory = calcTheoreticalHitStats(profile.tiers)
 
   const start = Math.max(25, len - lookback)
-  const baseTiers: Record<Tier, TierBudget> = {
-    2: { enabled: true, count: 8, mult: 1 },
-    3: { enabled: true, count: 10, mult: 2 },
-    4: { enabled: true, count: 2, mult: 1 },
-    5: { enabled: false, count: 0, mult: 1 },
-  }
-
   const rows: DailyLedgerRow[] = []
   const curve: Array<{ period: string; cum: number }> = []
   const totalHitsByTier: Record<Tier, number> = { 2: 0, 3: 0, 4: 0, 5: 0 }
@@ -1260,23 +1361,16 @@ export function buildDailyLedger(
     const det = detailsByT.get(t)
     if (!det) continue
     const rec = chronological[t]
-    const prevRec = t > 0 ? chronological[t - 1] : null
     const hl = computeCausalHighLowStats(chronological, detailsByT, t, 60)
-    const drawSeed =
-      seedMode === 'fixed' ? fixedSeed : (hashStr(`daily-rec|${rec.period}|0|rotating`) % MAX_SEED) + 1
 
-    const cfg: MixedSettings = {
-      tiers: baseTiers,
-      codesPerPos: 4,
-      highLowMode: 'balanced_hl',
-      posZones: hl.recommendedPosZones,
-      allowedHighCounts: [1, 2, 3],
-      luck: 0.2,
-      seed: drawSeed,
-      factors: { ...DEFAULT_FACTORS },
-    }
-
-    const pred = buildMixedPrediction(det, cfg, rec.period, hl)
+    const pred = buildDeterministicCoveragePrediction(
+      det,
+      profile.tiers,
+      hl.recommendedPosZones,
+      rec.period,
+      4,
+      hl,
+    )
     const cost = Number(pred.lines.reduce((s, l) => s + (l.mult || 1) * unitPrice, 0).toFixed(2))
     const matchedLines = pred.lines.filter((l) => isLineHit(l, rec.digits))
     const hitsByTier: Record<Tier, number> = { 2: 0, 3: 0, 4: 0, 5: 0 }
@@ -1298,8 +1392,6 @@ export function buildDailyLedger(
       return `${p}${z === 'high' ? '高' : z === 'low' ? '低' : '混'}`
     }).join('·')
 
-    const hex = prevRec ? computeMeihuaHexagram(prevRec, rec.period) : null
-
     rows.push({
       period: rec.period,
       day: rec.day,
@@ -1308,10 +1400,7 @@ export function buildDailyLedger(
       posZones: hl.recommendedPosZones,
       zoneSummary,
       runsReason: hl.runsReason,
-      seed: drawSeed,
-      luckPct: 20,
       codesPerPos: 4,
-      hexagramSummary: hex ? `${hex.upperLabel}/${hex.lowerLabel} 动${hex.movingLine}爻 · ${hex.relationLabel}` : '',
       lines: pred.lines,
       matchedLines,
       cost,
@@ -1326,11 +1415,14 @@ export function buildDailyLedger(
   if (rows.length === 0) return null
   const netProfit = Number((totalPrize - totalCost).toFixed(2))
   return {
+    profileId: profile.id,
+    profileName: profile.name,
     sampleDraws: rows.length,
     startPeriod: rows[0].period,
     endPeriod: rows[rows.length - 1].period,
-    seedMode,
     costPerDraw: rows[0].cost,
+    theoryHitRatePct: theory.theoryHitRatePct,
+    avgDrawsPerHit: theory.avgDrawsPerHit,
     totalCost,
     totalPrize,
     netProfit,
@@ -1528,71 +1620,75 @@ export function runBlind100Benchmark(
 
 export interface DailyRecommendation {
   targetPeriod: string
+  profileId: DailyProfileId
+  profileName: string
+  theoryHitRatePct: number
+  avgDrawsPerHit: number
   settings: MixedSettings
   prediction: MixedPrediction
   patternLabel: string
   patternScore: number
   reason: string
-  hexagram: MeihuaHexagramInfo | null
-  seedMode: 'fixed' | 'rotating'
 }
 
 /**
- * 基于 100 期盲测验证的升级版「每日推荐方案」：
- * - 逐位高低：采用游程检验连出均值回归门控（常态高低混防误杀，仅连出>=3期反向纠偏，准确率从48.5%升至55.3%）
- * - 易数融合：融合邵雍《梅花易数》体用五行河图旺数微调（12%正交破并列权重）
- * - 配比：三字定10注(x2) + 二字定8注(x1) + 四字定2注(x1) = 20注
- * - 参数：核心4码 + 20%低运气集中抽样 + 默认固定种子#8（亦可切换每期随机种子或点换一批）
+ * 纯逻辑确定性「每日推荐方案」（无随机种子、无八卦噪声）：
+ * - 逐位高低：游程检验连出均值回归门控（常态高低混防误杀，仅连出>=3期反向纠偏）
+ * - 组合生成：正交覆盖缩水算法，跨全部位置模板分散覆盖并避免同码扎堆
+ * - 配比方案：可在「稳健高频 / 纯二字20 / 三字主力」三种逻辑档位间切换
  */
 export function buildDailyRecommendation(
   details: PositionDetail[],
-  review: HighLowHistoryReview | null,
+  _review: HighLowHistoryReview | null,
   targetPeriod: string,
   hlStats?: CausalHighLowStats,
-  shuffle = 0,
-  seedMode: 'fixed' | 'rotating' = 'fixed',
-  prevRec?: PlwRecord | null,
+  profileId: DailyProfileId = 'freq',
 ): DailyRecommendation {
-  const posZones: PosZonePrefs = hlStats?.recommendedPosZones ?? review?.recommendedZones ?? [...DEFAULT_POS_ZONES]
-
-  const dailySeed =
-    seedMode === 'fixed' && shuffle === 0
-      ? DEFAULT_FIXED_DAILY_SEED
-      : (hashStr(`daily-rec|${targetPeriod}|${shuffle}|${seedMode}`) % MAX_SEED) + 1
+  const profile = getDailyProfileSpec(profileId)
+  const theory = calcTheoreticalHitStats(profile.tiers)
+  const posZones: PosZonePrefs = hlStats?.recommendedPosZones ?? [...DEFAULT_POS_ZONES]
 
   const settings: MixedSettings = {
     tiers: {
-      2: { enabled: true, count: 8, mult: 1 },
-      3: { enabled: true, count: 10, mult: 2 },
-      4: { enabled: true, count: 2, mult: 1 },
-      5: { enabled: false, count: 0, mult: 1 },
+      2: { ...profile.tiers[2] },
+      3: { ...profile.tiers[3] },
+      4: { ...profile.tiers[4] },
+      5: { ...profile.tiers[5] },
     },
     codesPerPos: 4,
     highLowMode: 'balanced_hl',
     posZones,
     allowedHighCounts: [1, 2, 3],
-    luck: 0.2,
-    seed: dailySeed,
+    luck: 0,
+    seed: 1,
     factors: { ...DEFAULT_FACTORS },
   }
 
-  const prediction = buildMixedPrediction(details, settings, targetPeriod, hlStats)
-  const hexagram = prevRec ? computeMeihuaHexagram(prevRec, targetPeriod) : null
+  const prediction = buildDeterministicCoveragePrediction(
+    details,
+    profile.tiers,
+    posZones,
+    targetPeriod,
+    4,
+    hlStats,
+  )
   const zoneDesc = FOUR_POSITIONS.map((p, idx) => {
     const z = posZones[idx]
     return `${p}:${z === 'high' ? '用高' : z === 'low' ? '用低' : '高低混'}`
   }).join(' ')
-  const runsTxt = hlStats?.runsReason ?? review?.runsSummary ?? '游程门控均衡覆盖'
+  const runsTxt = hlStats?.runsReason ?? '游程门控均衡覆盖'
 
   return {
     targetPeriod,
+    profileId: profile.id,
+    profileName: profile.name,
+    theoryHitRatePct: theory.theoryHitRatePct,
+    avgDrawsPerHit: theory.avgDrawsPerHit,
     settings,
     prediction,
     patternLabel: zoneDesc,
-    patternScore: review?.runsAccuracyPct ?? 55,
-    reason: `${runsTxt} · 核心4码 · 20%集中换位`,
-    hexagram,
-    seedMode,
+    patternScore: 55,
+    reason: `${runsTxt} · 正交覆盖缩水（无随机种子）`,
   }
 }
 

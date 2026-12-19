@@ -111,7 +111,7 @@ function submitTicket() {
   const pObj = players.value.find((p) => p.id === formPlayerId.value) ?? players.value[0]
   const autoNote =
     formSource.value === 'daily'
-      ? `${dailyRecommendation.value?.patternLabel ?? ''} · 种子#${dailyRecommendation.value?.settings.seed ?? ''}`
+      ? `${dailyRecommendation.value?.profileName ?? ''} · ${dailyRecommendation.value?.patternLabel ?? ''} · 正交去重`
       : formSource.value === 'lab'
         ? `策略实验室 · ${nextPrediction.value?.focusSummary ?? ''}`
         : '手动录入号码'

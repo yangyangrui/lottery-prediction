@@ -16,9 +16,9 @@ import {
   DEFAULT_TIERS,
   findWinningSeedsForDraw,
   MAX_SEED,
-  runBlind100Benchmark,
   scanHistoricalBigTierHits,
   type BigTierComboHit,
+  type DailyProfileId,
   type FactorSwitches,
   type HighLowMode,
   type MixedSettings,
@@ -118,7 +118,6 @@ const factors = shallowRef<FactorSwitches>(
         amplitude: saved.factors.amplitude ?? DEFAULT_FACTORS.amplitude,
         markov: saved.factors.markov ?? DEFAULT_FACTORS.markov,
         omissionRevert: saved.factors.omissionRevert ?? DEFAULT_FACTORS.omissionRevert,
-        ichingMeihua: saved.factors.ichingMeihua ?? DEFAULT_FACTORS.ichingMeihua,
         patternFilter: saved.factors.patternFilter ?? DEFAULT_FACTORS.patternFilter,
       }
     : { ...DEFAULT_FACTORS },
@@ -263,9 +262,28 @@ const nextPrediction = computed(() => {
   return buildMixedPrediction(det, settings.value, target, hlStats)
 })
 
-const dailyShuffle = shallowRef(0)
-const dailySeedMode = shallowRef<'fixed' | 'rotating'>('fixed')
+const PROFILE_STORAGE_KEY = 'plw_daily_profile_v1'
+function loadDailyProfile(): DailyProfileId {
+  try {
+    const v = localStorage.getItem(PROFILE_STORAGE_KEY)
+    if (v === 'freq' || v === 'balanced' || v === 'p2_cover') return v
+  } catch {
+    // ignore
+  }
+  return 'freq'
+}
+
+const dailyProfileId = shallowRef<DailyProfileId>(loadDailyProfile())
 const dailyLedgerLookback = shallowRef(60)
+
+function setDailyProfile(id: DailyProfileId) {
+  dailyProfileId.value = id
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, id)
+  } catch {
+    // ignore
+  }
+}
 
 const dailyRecommendation = computed(() => {
   const det = nextDetails.value
@@ -273,15 +291,7 @@ const dailyRecommendation = computed(() => {
   if (!det || !last) return null
   const target = last.nextPeriod || nextPeriodString(last.period)
   const hlStats = computeCausalHighLowStats(chronological.value, detailsByT.value, chronological.value.length, 60)
-  return buildDailyRecommendation(
-    det,
-    highLowReview.value,
-    target,
-    hlStats,
-    dailyShuffle.value,
-    dailySeedMode.value,
-    last,
-  )
+  return buildDailyRecommendation(det, highLowReview.value, target, hlStats, dailyProfileId.value)
 })
 
 const nextRandomLines = computed(() => {
@@ -455,23 +465,10 @@ function resetPosZones() {
   posZones.value = [...DEFAULT_POS_ZONES]
 }
 
-function refreshDailyRecommendation() {
-  dailyShuffle.value += 1
-}
-
-function toggleDailySeedMode() {
-  dailySeedMode.value = dailySeedMode.value === 'fixed' ? 'rotating' : 'fixed'
-  dailyShuffle.value = 0
-}
-
-const blind100 = computed(() =>
-  runBlind100Benchmark(chronological.value, detailsByT.value, unitPrice.value, odds.value),
-)
-
 const dailyLedger = computed(() =>
   buildDailyLedger(chronological.value, detailsByT.value, {
     lookback: dailyLedgerLookback.value,
-    seedMode: dailySeedMode.value,
+    profileId: dailyProfileId.value,
     unitPrice: unitPrice.value,
     odds: odds.value,
   }),
@@ -569,14 +566,11 @@ export function useLotteryData() {
     setTierMult,
     applyPreset,
     applyDailyRecommendation,
-    refreshDailyRecommendation,
-    toggleDailySeedMode,
-    dailySeedMode: readonly(dailySeedMode),
+    dailyProfileId: readonly(dailyProfileId),
+    setDailyProfile,
     dailyLedgerLookback: readonly(dailyLedgerLookback),
     setDailyLedgerLookback,
     dailyLedger,
-    blind100,
-    dailyShuffle: readonly(dailyShuffle),
     scanBigTierCombos,
     applyBigTierCombo,
     toggleFactor,

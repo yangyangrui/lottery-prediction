@@ -5,7 +5,7 @@ import HighLowTrendMatrix from '@/components/HighLowTrendMatrix.vue'
 import RadialGauge from '@/components/RadialGauge.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
-import { ALL_TIERS, FIVE_POSITIONS, TIER_NAMES, type PosZonePref } from '@/utils/fourDigitEngine'
+import { ALL_TIERS, DAILY_PROFILES, FIVE_POSITIONS, TIER_NAMES, type PosZonePref } from '@/utils/fourDigitEngine'
 
 const emit = defineEmits<{
   (e: 'navigate', tab: 'daily' | 'multi' | 'lab' | 'data'): void
@@ -20,12 +20,9 @@ const {
   odds,
   highLowReview,
   dailyRecommendation,
-  dailyShuffle,
-  dailySeedMode,
+  dailyProfileId,
+  setDailyProfile,
   dailyLedger,
-  blind100,
-  refreshDailyRecommendation,
-  toggleDailySeedMode,
   applyDailyRecommendation,
   refresh,
 } = useLotteryData()
@@ -66,31 +63,19 @@ const recCost = computed(() => {
   return rec.prediction.lines.reduce((s, l) => s + (l.mult || 1) * unitPrice.value, 0)
 })
 
-const activeBlind = computed(() => {
-  if (!blind100.value) return null
-  return dailySeedMode.value === 'fixed' ? blind100.value.fixedSeed : blind100.value.randomSeed
-})
-
-const blindRoiPct = computed(() => {
-  if (!blind100.value || !activeBlind.value) return 0
-  const cost = blind100.value.sampleDraws * blind100.value.costPerDraw
-  return cost > 0 ? Math.round((activeBlind.value.netProfit / cost) * 100) : 0
-})
-
-// Equity curve SVG path from dailyLedger
 const curveGeo = computed(() => {
   const pts = dailyLedger.value?.curve ?? []
-  if (pts.length === 0) return { line: '', area: '', zeroY: 70, min: 0, max: 0 }
+  if (pts.length === 0) return { line: '', area: '', zeroY: 70 }
   const vals = [0, ...pts.map((p) => p.cum)]
   const min = Math.min(...vals)
   const max = Math.max(...vals)
   const span = Math.max(100, max - min)
   const W = 520
-  const H = 136
+  const H = 128
   const pL = 10
   const pR = 10
-  const pT = 12
-  const pB = 12
+  const pT = 10
+  const pB = 10
   const iw = W - pL - pR
   const ih = H - pT - pB
   const toX = (i: number) => pL + (pts.length === 1 ? iw / 2 : (i / (pts.length - 1)) * iw)
@@ -99,7 +84,7 @@ const curveGeo = computed(() => {
   const zeroY = toY(0)
   const line = coords.join(' ')
   const area = `${toX(0).toFixed(1)},${zeroY.toFixed(1)} ${line} ${toX(pts.length - 1).toFixed(1)},${zeroY.toFixed(1)}`
-  return { line, area, zeroY, min, max }
+  return { line, area, zeroY }
 })
 
 async function copyDaily() {
@@ -113,7 +98,7 @@ async function copyDaily() {
   }
   try {
     await navigator.clipboard.writeText(rows.join('\n'))
-    flash(`已复制第 ${rec.targetPeriod} 期每日推荐 ${rec.prediction.totalCombos} 注`)
+    flash(`已复制第 ${rec.targetPeriod} 期 ${rec.prediction.totalCombos} 注`)
   } catch {
     flash('浏览器不支持自动复制')
   }
@@ -127,14 +112,14 @@ function recordDailyToPlayer() {
     playerId: pObj?.id ?? 'default',
     playerName: pObj?.name ?? '我（主号）',
     source: 'daily',
-    note: `${rec.patternLabel} · 种子#${rec.settings.seed} · 运气20%`,
+    note: `${rec.profileName} · ${rec.patternLabel} · 正交去重`,
     targetPeriod: rec.targetPeriod,
     summaryLabel: rec.prediction.summaryLabel,
     lines: rec.prediction.lines,
     unitPrice: unitPrice.value,
     odds: odds.value,
   })
-  flash(`已为【${pObj?.name ?? '我'}】记入第 ${rec.targetPeriod} 期每日推荐单`)
+  flash(`已为【${pObj?.name ?? '我'}】记入第 ${rec.targetPeriod} 期推荐单`)
 }
 
 function applyToLab() {
@@ -151,7 +136,7 @@ function applyToLab() {
         <button type="button" class="chip-btn" @click="refresh">重新拉取</button>
       </div>
 
-      <!-- 顶部仪表盘 KPI & 圆环表盘区 -->
+      <!-- 顶部：最新开奖 + 3个逻辑仪表盘 -->
       <section class="hero-grid">
         <div class="panel hero-draw">
           <div class="panel-eyebrow">
@@ -164,8 +149,8 @@ function applyToLab() {
             </span>
           </div>
           <div class="hero-foot">
-            <span class="muted">开奖日 {{ latestRecord?.day ?? '—' }}</span>
-            <span v-if="highLowReview" class="hl-pill mono">上期前四位 {{ highLowReview.prevRatio4 }}</span>
+            <span class="muted">{{ latestRecord?.day ?? '—' }}</span>
+            <span v-if="highLowReview" class="hl-pill mono">前四位 {{ highLowReview.prevRatio4 }}</span>
             <span class="next-pill mono">下期 {{ dailyRecommendation?.targetPeriod ?? '—' }}</span>
           </div>
         </div>
@@ -173,20 +158,20 @@ function applyToLab() {
         <div class="panel gauges-panel">
           <div class="gauges-grid">
             <RadialGauge
-              :value="activeBlind?.winRatePct ?? 0"
+              :value="dailyLedger?.winRatePct ?? 0"
               :max="25"
-              :display="`${activeBlind?.winRatePct ?? 0}%`"
-              label="近100期有奖率"
-              :sub="activeBlind ? `${activeBlind.winDraws}/100期命中` : '计算中…'"
+              :display="`${dailyLedger?.winRatePct ?? 0}%`"
+              label="实测有奖期率"
+              :sub="dailyLedger ? `近${dailyLedger.sampleDraws}期中 ${dailyLedger.winDraws} 期` : '计算中…'"
               color="#f59e0b"
             />
             <RadialGauge
-              :value="Math.max(0, Math.min(100, 50 + blindRoiPct / 4))"
-              :max="100"
-              :display="`${blindRoiPct >= 0 ? '+' : ''}${blindRoiPct}%`"
-              label="100期盲测ROI"
-              :sub="activeBlind ? `净盈亏 ${signedMoney(activeBlind.netProfit)}` : '计算中…'"
-              :color="(activeBlind?.netProfit ?? 0) >= 0 ? '#10b981' : '#ef4444'"
+              :value="dailyRecommendation?.theoryHitRatePct ?? 0"
+              :max="25"
+              :display="`${dailyRecommendation?.theoryHitRatePct ?? 0}%`"
+              label="理论单期有奖率"
+              :sub="dailyRecommendation ? `平均 ${dailyRecommendation.avgDrawsPerHit} 期中1次` : ''"
+              color="#38bdf8"
             />
             <RadialGauge
               :value="highLowReview?.runsAccuracyPct ?? 55"
@@ -194,38 +179,43 @@ function applyToLab() {
               :display="`${highLowReview?.runsAccuracyPct ?? 55}%`"
               label="游程高低准确率"
               :sub="`旧版16形态 ${highLowReview?.oldTop1AccuracyPct ?? 48.5}%`"
-              color="#38bdf8"
+              color="#10b981"
             />
           </div>
         </div>
       </section>
 
-      <div v-if="loading && !dailyRecommendation" class="loading-box">正在同步开奖数据并计算仪表盘指标…</div>
+      <div v-if="loading && !dailyRecommendation" class="loading-box">正在同步开奖并运行正交覆盖算法…</div>
 
-      <!-- 中部主双栏：今日每日推荐行动台 + 每日推荐收益曲线与100期盲测 -->
+      <!-- 主双栏：纯逻辑推荐单 + 收益曲线 & 3步逻辑说明 -->
       <section v-if="dailyRecommendation" class="main-grid">
         <div class="panel rec-panel">
           <div class="panel-head">
             <div>
-              <div class="panel-eyebrow">DAILY RECOMMENDATION · 今日精选方案</div>
+              <div class="panel-eyebrow">LOGIC RECOMMENDATION · 纯逻辑去重覆盖单</div>
               <h2 class="mono">
-                第 {{ dailyRecommendation.targetPeriod }} 期 · 三字定主力单
+                第 {{ dailyRecommendation.targetPeriod }} 期 · {{ dailyRecommendation.profileName }}
                 <span class="gold">¥{{ recCost }}/期</span>
               </h2>
             </div>
-            <div class="head-actions">
-              <button type="button" class="ghost-btn" @click="toggleDailySeedMode">
-                种子：{{ dailySeedMode === 'fixed' ? '固定#8' : '每期随机' }}
-              </button>
-              <button type="button" class="ghost-btn" @click="refreshDailyRecommendation">
-                🔄 换一批<span v-if="dailyShuffle > 0">({{ dailyShuffle + 1 }})</span>
+            <div class="profile-pills">
+              <button
+                v-for="pf in DAILY_PROFILES"
+                :key="pf.id"
+                type="button"
+                class="pf-btn"
+                :class="{ 'is-on': dailyProfileId === pf.id }"
+                :title="pf.desc"
+                @click="setDailyProfile(pf.id)"
+              >
+                {{ pf.shortLabel }}
               </button>
             </div>
           </div>
 
           <div class="meta-tags mono">
             <span class="m-tag">
-              高低：
+              游程高低：
               <b
                 v-for="(pos, idx) in FIVE_POSITIONS.slice(0, 4)"
                 :key="pos"
@@ -235,15 +225,7 @@ function applyToLab() {
                 {{ pos }}{{ zoneLabel(dailyRecommendation.settings.posZones[idx]) }}
               </b>
             </span>
-            <span class="m-tag">三字10(x2) + 二字8(x1) + 四字2(x1)</span>
-            <span class="m-tag">核心4码 · 运气20% · #{{ dailyRecommendation.settings.seed }}</span>
-          </div>
-
-          <div class="reason-lines">
-            <div>{{ dailyRecommendation.reason }}</div>
-            <div v-if="dailyRecommendation.hexagram" class="iching-line">
-              ☯ 梅花易数：{{ dailyRecommendation.hexagram.summary }}
-            </div>
+            <span class="m-tag">核心4码 · 无随机种子 · 无八卦噪声</span>
           </div>
 
           <div class="codes-board mono">
@@ -264,37 +246,38 @@ function applyToLab() {
                 <option v-for="p in players" :key="p.id" :value="p.id">{{ p.name }}</option>
               </select>
               <button type="button" class="primary-btn" @click="recordDailyToPlayer">
-                + 记入该玩家模拟单
+                + 记入模拟单
               </button>
             </div>
             <div class="sec-btns">
-              <button type="button" class="ghost-btn" @click="copyDaily">复制20注</button>
-              <button type="button" class="ghost-btn" @click="applyToLab">进入实验室精调 →</button>
+              <button type="button" class="ghost-btn" @click="copyDaily">复制{{ dailyRecommendation.prediction.totalCombos }}注</button>
+              <button type="button" class="ghost-btn" @click="applyToLab">去实验室精调 →</button>
             </div>
           </div>
           <div v-if="toast" class="toast-msg">{{ toast }}</div>
         </div>
 
-        <!-- 右侧：每日推荐收益曲线 + 100期盲测对比 -->
         <div class="panel chart-panel">
           <div class="panel-head">
             <div>
-              <div class="panel-eyebrow">EQUITY CURVE · 每日推荐近 {{ dailyLedger?.sampleDraws ?? 60 }} 期累计盈亏</div>
+              <div class="panel-eyebrow">LEDGER CURVE · 当前配比近 {{ dailyLedger?.sampleDraws ?? 60 }} 期盈亏</div>
               <h2 class="mono" :class="(dailyLedger?.netProfit ?? 0) >= 0 ? 'green' : 'red'">
                 {{ signedMoney(dailyLedger?.netProfit ?? 0) }}
-                <small class="muted">（有奖 {{ dailyLedger?.winDraws ?? 0 }}/{{ dailyLedger?.sampleDraws ?? 0 }} 期）</small>
+                <small class="muted">
+                  （实测 {{ dailyLedger?.winDraws ?? 0 }}/{{ dailyLedger?.sampleDraws ?? 0 }} 期 · 二{{ dailyLedger?.hitsByTier[2] ?? 0 }} 三{{ dailyLedger?.hitsByTier[3] ?? 0 }} 四{{ dailyLedger?.hitsByTier[4] ?? 0 }}）
+                </small>
               </h2>
             </div>
             <button type="button" class="link-btn" @click="emit('navigate', 'daily')">
-              看逐期怎么打的 →
+              逐期账本 →
             </button>
           </div>
 
           <div class="svg-box">
-            <svg viewBox="0 0 520 136" class="eq-svg">
+            <svg viewBox="0 0 520 128" class="eq-svg">
               <defs>
                 <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.32" />
+                  <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.3" />
                   <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.0" />
                 </linearGradient>
               </defs>
@@ -304,41 +287,35 @@ function applyToLab() {
             </svg>
           </div>
 
-          <div v-if="blind100" class="mini-bench mono">
-            <div class="mb-title">近100期盲测对照（{{ blind100.startPeriod }}~{{ blind100.endPeriod }}）</div>
-            <div class="mb-row">
-              <span>新算法·固定#{{ blind100.fixedSeed.seed }}</span>
-              <span>{{ blind100.fixedSeed.winRatePct }}% ({{ blind100.fixedSeed.hits2 }}/{{ blind100.fixedSeed.hits3 }}/{{ blind100.fixedSeed.hits4 }})</span>
-              <b :class="blind100.fixedSeed.netProfit >= 0 ? 'green' : 'red'">{{ signedMoney(blind100.fixedSeed.netProfit) }}</b>
+          <div class="logic-steps">
+            <div class="ls-item">
+              <b>① 精简统计</b>
+              <span>斜连邻重(30%) + 振幅(25%) + 转移(25%) + 遗漏回补(20%)</span>
             </div>
-            <div class="mb-row">
-              <span>新算法·随机种子</span>
-              <span>{{ blind100.randomSeed.winRatePct }}% ({{ blind100.randomSeed.hits2 }}/{{ blind100.randomSeed.hits3 }}/{{ blind100.randomSeed.hits4 }})</span>
-              <b :class="blind100.randomSeed.netProfit >= 0 ? 'green' : 'red'">{{ signedMoney(blind100.randomSeed.netProfit) }}</b>
+            <div class="ls-item">
+              <b>② 游程门控</b>
+              <span>平时高低混不锁死，仅某位连续 ≥3 期同区时反向纠偏</span>
             </div>
-            <div class="mb-row is-muted">
-              <span>旧版16形态硬锁</span>
-              <span>{{ blind100.oldHardLock.winRatePct }}%</span>
-              <b :class="blind100.oldHardLock.netProfit >= 0 ? 'green' : 'red'">{{ signedMoney(blind100.oldHardLock.netProfit) }}</b>
+            <div class="ls-item">
+              <b>③ 正交缩水</b>
+              <span>不再用随机种子抽签，而是分散覆盖各位置模板避免同码扎堆</span>
             </div>
           </div>
           <div class="disclaimer">
-            声明：回测仅反映历史统计样本，彩票各期独立且理论期望为负，请仅作娱乐与模拟参考。
+            数学真相：每注二字定概率 1%、三字定 0.1%、四字定 0.01%。想提高中奖期率只能增加二字定占比，长期期望仍为负值。
           </div>
         </div>
       </section>
 
-      <!-- 底部双栏：多人模拟单排行概览 + 近15期高低走势矩阵 -->
+      <!-- 底部双栏：多人排行 + 近15期高低走势 -->
       <section class="bottom-grid">
         <div class="panel">
           <div class="panel-head">
             <div>
-              <div class="panel-eyebrow">MULTI-PLAYER LEDGER · 多人模拟单排行</div>
-              <h3>各账户实盘模拟战绩</h3>
+              <div class="panel-eyebrow">MULTI-PLAYER · 多人模拟单排行</div>
+              <h3>账户实盘模拟战绩</h3>
             </div>
-            <button type="button" class="primary-sm" @click="emit('navigate', 'multi')">
-              + 新增模拟单 / 管理多人
-            </button>
+            <button type="button" class="primary-sm" @click="emit('navigate', 'multi')">+ 新增模拟单</button>
           </div>
 
           <div class="lb-list mono">
@@ -361,9 +338,9 @@ function applyToLab() {
           <div class="panel-head">
             <div>
               <div class="panel-eyebrow">HIGH / LOW MATRIX · 近15期高低走势</div>
-              <h3>前四位高/低区落点热力图</h3>
+              <h3>前四位落点热力图</h3>
             </div>
-            <button type="button" class="link-btn" @click="emit('navigate', 'lab')">打开策略实验室 →</button>
+            <button type="button" class="link-btn" @click="emit('navigate', 'lab')">自定义参数 →</button>
           </div>
           <HighLowTrendMatrix />
         </div>
@@ -376,25 +353,27 @@ function applyToLab() {
 .dash-scroll {
   height: 100%;
   overflow-y: auto;
-  padding: 18px 20px 28px;
+  overflow-x: hidden;
+  padding: 16px 18px 28px;
 }
 .dash-inner {
-  max-width: 1260px;
+  max-width: 1240px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 .panel {
   background: var(--surface-glass);
   backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 16px 18px;
+  padding: 15px 16px;
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
+  min-width: 0;
 }
 .panel-eyebrow {
   display: flex;
@@ -404,7 +383,7 @@ function applyToLab() {
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: var(--text-muted);
 }
 .panel-head {
@@ -416,7 +395,7 @@ function applyToLab() {
 }
 .panel-head h2 {
   margin: 4px 0 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
 }
 .panel-head h3 {
@@ -426,8 +405,8 @@ function applyToLab() {
 }
 .hero-grid {
   display: grid;
-  grid-template-columns: 340px 1fr;
-  gap: 16px;
+  grid-template-columns: 320px 1fr;
+  gap: 14px;
 }
 .hero-draw {
   justify-content: space-between;
@@ -444,22 +423,23 @@ function applyToLab() {
 .balls-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 6px 0;
+  justify-content: flex-start;
+  gap: 9px;
+  margin: 4px 0;
 }
 .hero-ball {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 800;
   color: #0b1120;
   background: radial-gradient(circle at 30% 25%, #fde68a, #f59e0b 58%, #b45309);
-  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.35);
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.32);
 }
 .hero-ball.is-dim {
   background: var(--inset);
@@ -491,17 +471,31 @@ function applyToLab() {
 .gauges-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 .main-grid {
   display: grid;
-  grid-template-columns: 1.25fr 1fr;
-  gap: 16px;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 14px;
 }
-.head-actions {
+.profile-pills {
   display: inline-flex;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
+}
+.pf-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  background: rgba(7, 11, 20, 0.55);
+  color: var(--text-secondary);
+}
+.pf-btn.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
 }
 .meta-tags {
   display: flex;
@@ -518,22 +512,13 @@ function applyToLab() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex-wrap: wrap;
 }
 .z-chip.is-high {
   color: var(--accent);
 }
 .z-chip.is-low {
   color: var(--info);
-}
-.reason-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.iching-line {
-  color: #c4b5fd;
 }
 .codes-board {
   display: flex;
@@ -568,9 +553,8 @@ function applyToLab() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding-top: 4px;
 }
 .player-record-group,
 .sec-btns {
@@ -580,12 +564,12 @@ function applyToLab() {
   flex-wrap: wrap;
 }
 .player-sel {
-  padding: 6px 10px;
+  padding: 6px 8px;
   font-size: 12px;
-  min-width: 112px;
+  min-width: 104px;
 }
 .primary-btn {
-  padding: 7px 14px;
+  padding: 7px 13px;
   border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 700;
@@ -602,7 +586,7 @@ function applyToLab() {
   color: var(--accent);
 }
 .ghost-btn {
-  padding: 6px 11px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
   font-size: 12px;
   border: 1px solid var(--border);
@@ -630,10 +614,10 @@ function applyToLab() {
 }
 .eq-svg {
   width: 100%;
-  height: 136px;
+  height: 128px;
   display: block;
 }
-.mini-bench {
+.logic-steps {
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -641,55 +625,57 @@ function applyToLab() {
   background: rgba(7, 11, 20, 0.45);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  padding: 8px 10px;
+  padding: 9px 11px;
 }
-.mb-title {
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-bottom: 2px;
-}
-.mb-row {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr auto;
+.ls-item {
+  display: flex;
   gap: 8px;
-  align-items: center;
+  align-items: baseline;
+  line-height: 1.4;
 }
-.mb-row.is-muted {
-  color: var(--text-muted);
+.ls-item b {
+  color: var(--accent);
+  white-space: nowrap;
+  font-size: 11px;
+}
+.ls-item span {
+  color: var(--text-secondary);
+  font-size: 11px;
 }
 .disclaimer {
   font-size: 11px;
   color: var(--text-muted);
+  line-height: 1.4;
 }
 .bottom-grid {
   display: grid;
   grid-template-columns: 1fr 1.35fr;
-  gap: 16px;
+  gap: 14px;
 }
 .lb-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 .lb-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
+  gap: 9px;
+  padding: 8px 11px;
   border-radius: var(--radius-md);
   background: rgba(7, 11, 20, 0.55);
   border: 1px solid var(--border-subtle);
 }
 .lb-rank {
-  width: 20px;
+  width: 18px;
   text-align: center;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-muted);
 }
 .lb-dot {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -699,6 +685,7 @@ function applyToLab() {
   gap: 2px;
   margin-right: auto;
   font-size: 13px;
+  min-width: 0;
 }
 .lb-net {
   display: flex;
@@ -706,6 +693,7 @@ function applyToLab() {
   align-items: flex-end;
   gap: 2px;
   font-size: 13px;
+  white-space: nowrap;
 }
 .err-banner {
   display: flex;
@@ -742,16 +730,42 @@ function applyToLab() {
   .bottom-grid {
     grid-template-columns: 1fr;
   }
-  .gauges-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
-@media (max-width: 680px) {
+@media (max-width: 640px) {
   .dash-scroll {
+    padding: 10px 10px 24px;
+  }
+  .panel {
     padding: 12px;
+  }
+  .balls-row {
+    justify-content: space-between;
+  }
+  .hero-ball {
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
   }
   .gauges-grid {
     grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .rec-action-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .player-record-group,
+  .sec-btns {
+    width: 100%;
+  }
+  .player-record-group .primary-btn,
+  .sec-btns .ghost-btn {
+    flex: 1;
+    text-align: center;
+  }
+  .c-pill {
+    font-size: 11px;
+    padding: 3px 6px;
   }
 }
 </style>
