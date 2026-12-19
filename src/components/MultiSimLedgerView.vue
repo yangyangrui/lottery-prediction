@@ -10,14 +10,16 @@ import {
 } from '@/composables/useSimLedger'
 import { ALL_TIERS, TIER_NAMES } from '@/utils/fourDigitEngine'
 
-const { records, latestRecord, dailyRecommendation, nextPrediction, unitPrice, odds } = useLotteryData()
+const { records, latestRecord, dailyRecommendation, dailyLedger, nextPrediction, unitPrice, odds } = useLotteryData()
 const {
   players,
   settledTickets,
   leaderboard,
   addPlayer,
   removePlayer,
+  hasTicketForPlayerPeriod,
   addTicket,
+  addTicketsBatch,
   removeTicket,
   clearTickets,
 } = useSimLedger(() => records.value)
@@ -132,6 +134,50 @@ function submitTicket() {
   flash(`已为【${pObj?.name ?? '我'}】新增第 ${period} 期模拟单（${lines.length} 注，¥${previewCost.value}）`)
 }
 
+function syncDailyBotRecent30() {
+  const bot = players.value.find((p) => p.id === 'daily_bot')
+  if (!bot) {
+    flash('未找到「每日推荐号」账户，请先新增玩家')
+    return
+  }
+  const ledger = dailyLedger.value
+  if (!ledger) {
+    flash('历史数据加载中，请稍后再试')
+    return
+  }
+  const batch = []
+  for (const row of ledger.rowsNewestFirst.slice(0, 30)) {
+    if (hasTicketForPlayerPeriod(bot.id, row.period, 'daily')) continue
+    batch.push({
+      playerId: bot.id,
+      playerName: bot.name,
+      source: 'daily' as const,
+      note: `${ledger.profileName} · ${row.zoneSummary} · 手动同步`,
+      targetPeriod: row.period,
+      summaryLabel: buildLinesSummaryLabel(row.lines),
+      lines: row.lines,
+      unitPrice: unitPrice.value,
+      odds: odds.value,
+    })
+  }
+  const rec = dailyRecommendation.value
+  if (rec && rec.targetPeriod && !hasTicketForPlayerPeriod(bot.id, rec.targetPeriod, 'daily')) {
+    batch.push({
+      playerId: bot.id,
+      playerName: bot.name,
+      source: 'daily' as const,
+      note: `${rec.profileName} · ${rec.patternLabel} · 今日同步`,
+      targetPeriod: rec.targetPeriod,
+      summaryLabel: rec.prediction.summaryLabel,
+      lines: rec.prediction.lines,
+      unitPrice: unitPrice.value,
+      odds: odds.value,
+    })
+  }
+  const added = addTicketsBatch(batch)
+  flash(added > 0 ? `已为「每日推荐号」补全 ${added} 期模拟单` : '「每日推荐号」近30期与今日单已全部同步')
+}
+
 function playerColor(pid?: string) {
   return players.value.find((p) => p.id === (pid || 'default'))?.color ?? '#f59e0b'
 }
@@ -185,6 +231,9 @@ async function copyTicketCodes(lines: ReadonlyArray<{ tier: number; code4: strin
           <p class="sub">支持建立多个玩家/策略账户同台对比，可一键导入每日推荐、实验室方案，或直接粘贴任意 2/3/4/5 字定号码记单（支持补录历史期次立即结算）。</p>
         </div>
         <div class="head-btns">
+          <button type="button" class="ghost-btn" @click="syncDailyBotRecent30">
+            ↻ 同步每日推荐近30期
+          </button>
           <button type="button" class="ghost-btn" @click="showAddPlayer = !showAddPlayer">
             {{ showAddPlayer ? '收起新增玩家' : '+ 新增玩家' }}
           </button>

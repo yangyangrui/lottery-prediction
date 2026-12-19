@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 import DailyLedgerView from '@/components/DailyLedgerView.vue'
 import DashboardView from '@/components/DashboardView.vue'
@@ -7,7 +7,7 @@ import DataHubView from '@/components/DataHubView.vue'
 import MultiSimLedgerView from '@/components/MultiSimLedgerView.vue'
 import StrategyLabView from '@/components/StrategyLabView.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
-import { useSimLedger } from '@/composables/useSimLedger'
+import { buildLinesSummaryLabel, useSimLedger, type AddTicketInput } from '@/composables/useSimLedger'
 
 type BoardTab = 'dashboard' | 'daily' | 'multi' | 'lab' | 'data'
 
@@ -25,8 +25,84 @@ function loadInitialTab(): BoardTab {
 }
 
 const tab = ref<BoardTab>(loadInitialTab())
-const { records, latestRecord, loading, refresh } = useLotteryData()
-const { summary: simSummary } = useSimLedger(() => records.value)
+const {
+  records,
+  latestRecord,
+  loading,
+  dailyRecommendation,
+  dailyLedger,
+  unitPrice,
+  odds,
+  refresh,
+} = useLotteryData()
+const {
+  players,
+  summary: simSummary,
+  hasTicketForPlayerPeriod,
+  addTicketsBatch,
+} = useSimLedger(() => records.value)
+
+const BACKFILL_KEY = 'plw_daily_bot_backfill_v1'
+
+// 自动为「每日推荐号」账户：① 首次打开自动补齐近 30 期历史模拟单；② 每天新期号打开自动记入今日待开推荐单
+watch(
+  [dailyRecommendation, dailyLedger],
+  ([rec, ledger]) => {
+    const bot = players.value.find((p) => p.id === 'daily_bot')
+    if (!bot) return
+    const batch: AddTicketInput[] = []
+
+    // 1. 首次自动加载近 30 期历史每日推荐记录
+    let alreadyBackfilled = false
+    try {
+      alreadyBackfilled = localStorage.getItem(BACKFILL_KEY) === '1'
+    } catch {
+      alreadyBackfilled = false
+    }
+    if (!alreadyBackfilled && ledger && ledger.rowsNewestFirst.length > 0) {
+      const recent30 = ledger.rowsNewestFirst.slice(0, 30)
+      for (const row of recent30) {
+        if (hasTicketForPlayerPeriod(bot.id, row.period, 'daily')) continue
+        batch.push({
+          playerId: bot.id,
+          playerName: bot.name,
+          source: 'daily',
+          note: `${ledger.profileName} · ${row.zoneSummary} · 自动回填`,
+          targetPeriod: row.period,
+          summaryLabel: buildLinesSummaryLabel(row.lines),
+          lines: row.lines,
+          unitPrice: unitPrice.value,
+          odds: odds.value,
+        })
+      }
+      try {
+        localStorage.setItem(BACKFILL_KEY, '1')
+      } catch {
+        // ignore
+      }
+    }
+
+    // 2. 每日首次打开自动记录「下期待开奖」每日推荐单（同一期号绝不重复记录）
+    if (rec && rec.targetPeriod && !hasTicketForPlayerPeriod(bot.id, rec.targetPeriod, 'daily')) {
+      batch.push({
+        playerId: bot.id,
+        playerName: bot.name,
+        source: 'daily',
+        note: `${rec.profileName} · ${rec.patternLabel} · 自动记单`,
+        targetPeriod: rec.targetPeriod,
+        summaryLabel: rec.prediction.summaryLabel,
+        lines: rec.prediction.lines,
+        unitPrice: unitPrice.value,
+        odds: odds.value,
+      })
+    }
+
+    if (batch.length > 0) {
+      addTicketsBatch(batch)
+    }
+  },
+  { immediate: true },
+)
 
 const NAV_ITEMS: Array<{ id: BoardTab; icon: string; label: string; desc: string }> = [
   { id: 'dashboard', icon: '◈', label: '总览仪表盘', desc: '核心指标与今日推荐' },

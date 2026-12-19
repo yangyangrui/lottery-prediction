@@ -179,30 +179,49 @@ function removePlayer(id: string) {
   savePlayers(players.value)
 }
 
-function addTicket(input: AddTicketInput) {
+function hasTicketForPlayerPeriod(playerId: string, targetPeriod: string, source?: 'daily' | 'lab' | 'manual'): boolean {
+  return tickets.value.some(
+    (t) =>
+      (t.playerId || 'default') === playerId &&
+      t.targetPeriod === targetPeriod &&
+      (!source || t.source === source),
+  )
+}
+
+function addTicketsBatch(inputs: AddTicketInput[]) {
+  if (inputs.length === 0) return 0
   const now = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
-  const pid = input.playerId || 'default'
-  const pObj = players.value.find((p) => p.id === pid)
-  const ticket: UserSimTicket = {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    createdAt: `${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-    playerId: pid,
-    playerName: input.playerName || pObj?.name || '我（主号）',
-    source: input.source || 'lab',
-    note: input.note || '',
-    targetPeriod: input.targetPeriod,
-    summaryLabel: input.summaryLabel,
-    lines: input.lines,
-    totalCombos: input.lines.length,
-    unitPrice: input.unitPrice,
-    odds: { ...input.odds },
-    cost: Number(
-      input.lines.reduce((sum, l) => sum + (l.mult || 1) * input.unitPrice, 0).toFixed(2),
-    ),
+  const stamp = `${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+  const created: UserSimTicket[] = []
+  for (const input of inputs) {
+    const pid = input.playerId || 'default'
+    const pObj = players.value.find((p) => p.id === pid)
+    created.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${created.length}`,
+      createdAt: stamp,
+      playerId: pid,
+      playerName: input.playerName || pObj?.name || '我（主号）',
+      source: input.source || 'lab',
+      note: input.note || '',
+      targetPeriod: input.targetPeriod,
+      summaryLabel: input.summaryLabel,
+      lines: input.lines,
+      totalCombos: input.lines.length,
+      unitPrice: input.unitPrice,
+      odds: { ...input.odds },
+      cost: Number(
+        input.lines.reduce((sum, l) => sum + (l.mult || 1) * input.unitPrice, 0).toFixed(2),
+      ),
+    })
   }
-  tickets.value = [ticket, ...tickets.value].slice(0, 500)
+  tickets.value = [...created, ...tickets.value].slice(0, 600)
   saveTickets(tickets.value)
+  return created.length
+}
+
+function addTicket(input: AddTicketInput) {
+  addTicketsBatch([input])
 }
 
 function removeTicket(id: string) {
@@ -313,7 +332,9 @@ export function useSimLedger(recordsGetter: () => readonly PlwRecord[]) {
     leaderboard,
     addPlayer,
     removePlayer,
+    hasTicketForPlayerPeriod,
     addTicket,
+    addTicketsBatch,
     removeTicket,
     clearTickets,
   }
