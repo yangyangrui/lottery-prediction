@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
+import ExclusionQueueCard from '@/components/ExclusionQueueCard.vue'
 import HighLowTrendMatrix from '@/components/HighLowTrendMatrix.vue'
 import RadialGauge from '@/components/RadialGauge.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
@@ -306,6 +307,9 @@ function applyToLab() {
           </div>
         </div>
       </section>
+
+      <!-- 排除法 + 2高2低 / 1高3低 混合队列 -->
+      <ExclusionQueueCard />
 
       <!-- 底部双栏：多人排行 + 近15期高低走势 -->
       <section class="bottom-grid">

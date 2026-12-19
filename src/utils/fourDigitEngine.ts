@@ -1913,3 +1913,276 @@ export function findWinningSeedsForDraw(
   hits.sort((a, b) => b.bestTier - a.bestTier || b.hitCount - a.hitCount || a.seed - b.seed)
   return { totalFound: hits.length, hits: hits.slice(0, limit) }
 }
+
+export interface ExclusionOptions {
+  /** 每位杀掉几个最弱码 (0..3) */
+  killPerPos: number
+  /** 允许的前四位高概率个数（默认重点关注 [2, 1]，即 2高2低 + 1高3低/3低1高） */
+  allowedHighCounts: number[]
+  /** 排除极端和值 (<10 或 >26) */
+  filterSum: boolean
+  /** 排除窄跨度 (<3) */
+  filterSpan: boolean
+  /** 排除豹子 / 三同号 */
+  filterTriple: boolean
+  /** 排除低 AC 值 (<2) */
+  filterAC: boolean
+}
+
+export const DEFAULT_EXCLUSION_OPTIONS: ExclusionOptions = {
+  killPerPos: 2,
+  allowedHighCounts: [2, 1],
+  filterSum: true,
+  filterSpan: true,
+  filterTriple: true,
+  filterAC: true,
+}
+
+export interface ExclusionQueueItem {
+  code4: string
+  digits: readonly [number, number, number, number]
+  highCount: number
+  ratioLabel: string
+  hlTag: string
+  sum: number
+  span: number
+  ac: number
+  score: number
+}
+
+export interface ExclusionPosSummary {
+  posIndex: number
+  label: FourPositionLabel
+  highKeep: number[]
+  lowKeep: number[]
+  killed: number[]
+}
+
+export interface ExclusionQueueResult {
+  totalRaw: number
+  afterKill: number
+  afterPattern: number
+  finalCount: number
+  shrinkPct: number
+  posSummaries: ExclusionPosSummary[]
+  /** 队列按综合评分从高到低排序 */
+  queue: ExclusionQueueItem[]
+  /** 近 30 期严格因果验证：实际开奖前四位落入队列的期数 */
+  recentChecked: number
+  recentCovered: number
+  recentCoverPct: number
+}
+
+function getPosKeepAndKill(det: PositionDetail, killPerPos: number) {
+  const rankedDigits = det.ranked.map((x) => x.digit)
+  const highAll = rankedDigits.slice(0, 5)
+  const lowAll = rankedDigits.slice(5, 10)
+  const k = Math.max(0, Math.min(3, Math.trunc(killPerPos)))
+  // 均衡杀码：优先从低区末端剔除，同时在高区末端温和剔除，确保高区/低区均有充足号码组成 2高2低 与 1高3低
+  const killLow = k === 0 ? 0 : k === 1 ? 1 : k === 2 ? 1 : 2
+  const killHigh = k - killLow
+  const highKeep = highAll.slice(0, 5 - killHigh)
+  const lowKeep = lowAll.slice(0, 5 - killLow)
+  const killed = [...highAll.slice(5 - killHigh), ...lowAll.slice(5 - killLow)]
+  return { highAll, lowAll, highKeep, lowKeep, killed }
+}
+
+function passPatternFilters(d0: number, d1: number, d2: number, d3: number, opts: ExclusionOptions): {
+  ok: boolean
+  sum: number
+  span: number
+  ac: number
+} {
+  const sum = d0 + d1 + d2 + d3
+  const maxD = Math.max(d0, d1, d2, d3)
+  const minD = Math.min(d0, d1, d2, d3)
+  const span = maxD - minD
+
+  if (opts.filterSum && (sum < 10 || sum > 26)) return { ok: false, sum, span, ac: 0 }
+  if (opts.filterSpan && span < 3) return { ok: false, sum, span, ac: 0 }
+
+  if (opts.filterTriple) {
+    const counts = new Map<number, number>()
+    counts.set(d0, (counts.get(d0) ?? 0) + 1)
+    counts.set(d1, (counts.get(d1) ?? 0) + 1)
+    counts.set(d2, (counts.get(d2) ?? 0) + 1)
+    counts.set(d3, (counts.get(d3) ?? 0) + 1)
+    for (const c of counts.values()) {
+      if (c >= 3) return { ok: false, sum, span, ac: 0 }
+    }
+  }
+
+  const ac = calcAC([d0, d1, d2, d3])
+  if (opts.filterAC && ac < 2) return { ok: false, sum, span, ac }
+
+  return { ok: true, sum, span, ac }
+}
+
+/**
+ * 排除法 + 重点关注 2高2低 / 1高3低(3低1高) 混合候选队列生成器
+ */
+export function buildExclusionQueue(
+  details: PositionDetail[],
+  opts: ExclusionOptions,
+  chronological?: readonly PlwRecord[],
+  detailsByT?: Map<number, PositionDetail[]>,
+): ExclusionQueueResult {
+  const allowedSet = new Set(opts.allowedHighCounts.length > 0 ? opts.allowedHighCounts : [2, 1])
+  const posMeta = [0, 1, 2, 3].map((p) => getPosKeepAndKill(details[p], opts.killPerPos))
+  const posSummaries: ExclusionPosSummary[] = posMeta.map((pm, idx) => ({
+    posIndex: idx,
+    label: FOUR_POSITIONS[idx],
+    highKeep: pm.highKeep,
+    lowKeep: pm.lowKeep,
+    killed: pm.killed,
+  }))
+
+  const keepLists = posMeta.map((pm) => [...pm.highKeep, ...pm.lowKeep])
+  const highSets = posMeta.map((pm) => new Set(pm.highAll))
+
+  const afterKill = keepLists[0].length * keepLists[1].length * keepLists[2].length * keepLists[3].length
+  let afterPattern = 0
+  const queue: ExclusionQueueItem[] = []
+
+  for (const d0 of keepLists[0]) {
+    const h0 = highSets[0].has(d0) ? 1 : 0
+    const p0 = details[0].probs[d0]
+    for (const d1 of keepLists[1]) {
+      const h1 = highSets[1].has(d1) ? 1 : 0
+      const p1 = details[1].probs[d1]
+      for (const d2 of keepLists[2]) {
+        const h2 = highSets[2].has(d2) ? 1 : 0
+        const p2 = details[2].probs[d2]
+        for (const d3 of keepLists[3]) {
+          const check = passPatternFilters(d0, d1, d2, d3, opts)
+          if (!check.ok) continue
+          afterPattern += 1
+
+          const h3 = highSets[3].has(d3) ? 1 : 0
+          const hc = h0 + h1 + h2 + h3
+          if (!allowedSet.has(hc)) continue
+
+          const hlTag = `${h0 ? '高' : '低'}${h1 ? '高' : '低'}${h2 ? '高' : '低'}${h3 ? '高' : '低'}`
+          const score = Math.round(
+            Math.max(
+              1,
+              (p0 * p1 * p2 * details[3].probs[d3]) * 1000000,
+            ),
+          )
+          queue.push({
+            code4: `${d0}${d1}${d2}${d3}`,
+            digits: [d0, d1, d2, d3],
+            highCount: hc,
+            ratioLabel: `${hc}高${4 - hc}低`,
+            hlTag,
+            sum: check.sum,
+            span: check.span,
+            ac: check.ac,
+            score,
+          })
+        }
+      }
+    }
+  }
+
+  queue.sort((a, b) => b.score - a.score || a.code4.localeCompare(b.code4))
+
+  // 近 30 期严格因果覆盖验证
+  let recentChecked = 0
+  let recentCovered = 0
+  if (chronological && detailsByT && chronological.length >= 35) {
+    const end = chronological.length
+    const start = Math.max(25, end - 30)
+    for (let t = start; t < end; t += 1) {
+      const det = detailsByT.get(t)
+      if (!det) continue
+      recentChecked += 1
+      const [a0, a1, a2, a3] = chronological[t].digits
+      const pm = [0, 1, 2, 3].map((p) => getPosKeepAndKill(det[p], opts.killPerPos))
+      const inKeep =
+        [...pm[0].highKeep, ...pm[0].lowKeep].includes(a0) &&
+        [...pm[1].highKeep, ...pm[1].lowKeep].includes(a1) &&
+        [...pm[2].highKeep, ...pm[2].lowKeep].includes(a2) &&
+        [...pm[3].highKeep, ...pm[3].lowKeep].includes(a3)
+      if (!inKeep) continue
+      const pf = passPatternFilters(a0, a1, a2, a3, opts)
+      if (!pf.ok) continue
+      const hc =
+        (pm[0].highAll.includes(a0) ? 1 : 0) +
+        (pm[1].highAll.includes(a1) ? 1 : 0) +
+        (pm[2].highAll.includes(a2) ? 1 : 0) +
+        (pm[3].highAll.includes(a3) ? 1 : 0)
+      if (allowedSet.has(hc)) recentCovered += 1
+    }
+  }
+
+  const finalCount = queue.length
+  return {
+    totalRaw: 10000,
+    afterKill,
+    afterPattern,
+    finalCount,
+    shrinkPct: Number((((10000 - finalCount) / 10000) * 100).toFixed(1)),
+    posSummaries,
+    queue,
+    recentChecked,
+    recentCovered,
+    recentCoverPct: recentChecked > 0 ? Number(((recentCovered / recentChecked) * 100).toFixed(1)) : 0,
+  }
+}
+
+/**
+ * 从排除法混合队列中随机抽取指定注数（支持 2/3/4 字定投影）
+ */
+export function pickRandomLinesFromQueue(
+  queue: readonly ExclusionQueueItem[],
+  count: number,
+  tier: 2 | 3 | 4 = 4,
+): PositionedBetLine[] {
+  if (queue.length === 0 || count <= 0) return []
+  const pool = [...queue]
+  // Fisher-Yates 真随机洗牌
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    let j = 0
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1)
+      crypto.getRandomValues(buf)
+      j = buf[0] % (i + 1)
+    } else {
+      j = Math.floor(Math.random() * (i + 1))
+    }
+    const tmp = pool[i]
+    pool[i] = pool[j]
+    pool[j] = tmp
+  }
+
+  const out: PositionedBetLine[] = []
+  const seen = new Set<string>()
+  const templates = positionTemplates(4, tier)
+
+  for (let idx = 0; idx < pool.length && out.length < count; idx += 1) {
+    const item = pool[idx]
+    const tpl = tier === 4 ? templates[0] : templates[idx % templates.length]
+    const pat: [number | null, number | null, number | null, number | null, number | null] = [
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]
+    for (const p of tpl) pat[p] = item.digits[p]
+    const code5 = pat.map((v) => (v === null ? 'X' : String(v))).join('')
+    if (seen.has(code5)) continue
+    seen.add(code5)
+    out.push({
+      tier,
+      code4: code5.slice(0, 4),
+      code5,
+      posLabel: `${tpl.map((p) => FIVE_POSITIONS[p]).join('')}定`,
+      pattern: pat,
+      score: Math.min(100, item.score),
+      mult: 1,
+    })
+  }
+  return out
+}
