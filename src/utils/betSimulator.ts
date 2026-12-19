@@ -365,10 +365,18 @@ export function runFlatWeeklySim(
   }
 }
 
-/** 用户手动记入的混合模拟单 */
+/** 用户手动记入的混合模拟单（支持多人角色） */
 export interface UserSimTicket {
   id: string
   createdAt: string
+  /** 所属模拟玩家 ID（旧数据缺省时归入 'default'） */
+  playerId?: string
+  /** 所属模拟玩家名称 */
+  playerName?: string
+  /** 模拟单来源：daily=每日推荐，lab=策略实验室，manual=手动录入 */
+  source?: 'daily' | 'lab' | 'manual'
+  /** 打法备注（如 "万高千混 · 种子#8 · 运气20%"） */
+  note?: string
   targetPeriod: string
   summaryLabel: string
   lines: PositionedBetLine[]

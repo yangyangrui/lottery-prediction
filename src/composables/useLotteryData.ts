@@ -4,6 +4,7 @@ import { fetchRecentPlwHistory, type PlwRecord } from '@/api/history'
 import { runFlatWeeklySim, type OddsTable } from '@/utils/betSimulator'
 import {
   buildBacktestRow,
+  buildDailyLedger,
   buildDailyRecommendation,
   buildHighLowReview,
   buildMixedPrediction,
@@ -264,6 +265,7 @@ const nextPrediction = computed(() => {
 
 const dailyShuffle = shallowRef(0)
 const dailySeedMode = shallowRef<'fixed' | 'rotating'>('fixed')
+const dailyLedgerLookback = shallowRef(60)
 
 const dailyRecommendation = computed(() => {
   const det = nextDetails.value
@@ -466,6 +468,19 @@ const blind100 = computed(() =>
   runBlind100Benchmark(chronological.value, detailsByT.value, unitPrice.value, odds.value),
 )
 
+const dailyLedger = computed(() =>
+  buildDailyLedger(chronological.value, detailsByT.value, {
+    lookback: dailyLedgerLookback.value,
+    seedMode: dailySeedMode.value,
+    unitPrice: unitPrice.value,
+    odds: odds.value,
+  }),
+)
+
+function setDailyLedgerLookback(n: number) {
+  dailyLedgerLookback.value = Math.max(7, Math.min(200, Math.trunc(n || 60)))
+}
+
 function applyDailyRecommendation() {
   const rec = dailyRecommendation.value
   if (!rec) return
@@ -557,6 +572,9 @@ export function useLotteryData() {
     refreshDailyRecommendation,
     toggleDailySeedMode,
     dailySeedMode: readonly(dailySeedMode),
+    dailyLedgerLookback: readonly(dailyLedgerLookback),
+    setDailyLedgerLookback,
+    dailyLedger,
     blind100,
     dailyShuffle: readonly(dailyShuffle),
     scanBigTierCombos,

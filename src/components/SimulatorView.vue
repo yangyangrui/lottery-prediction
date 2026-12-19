@@ -9,6 +9,8 @@ import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
 import { ALL_TIERS, TIER_NAMES, type Tier } from '@/utils/fourDigitEngine'
 
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
+
 const {
   records,
   loading,
@@ -165,9 +167,9 @@ function pct(r: number, sign = false) {
 </script>
 
 <template>
-  <div class="page-scroll">
-    <div class="page-inner">
-      <section class="card head-bar">
+  <div :class="props.embedded ? 'embedded-wrap' : 'page-scroll'">
+    <div :class="props.embedded ? 'embedded-inner' : 'page-inner'">
+      <section v-if="!props.embedded" class="card head-bar">
         <div>
           <h2>混合打法 · 7天周期平投盈亏（每期动态换位 · 模型 vs 随机对照）</h2>
           <p class="sub-desc">
@@ -185,18 +187,18 @@ function pct(r: number, sign = false) {
         </div>
       </section>
 
-      <div v-if="errorText" class="error-bar">
+      <div v-if="!props.embedded && errorText" class="error-bar">
         <span>{{ errorText }}</span>
         <button type="button" class="chip-btn" @click="refresh">重试</button>
       </div>
 
-      <template v-if="viewMode === 'weekly'">
-        <DailyRecommendCard />
+      <template v-if="props.embedded || viewMode === 'weekly'">
+        <DailyRecommendCard v-if="!props.embedded" />
 
         <section class="card param-card">
-          <PlaySetup />
+          <PlaySetup v-if="!props.embedded" />
 
-          <div class="param-row border-t">
+          <div class="param-row" :class="{ 'border-t': !props.embedded }">
             <div class="p-group">
               <span class="p-lbl">测试周数</span>
               <div class="pill-row">
@@ -244,8 +246,8 @@ function pct(r: number, sign = false) {
           </div>
         </section>
 
-        <!-- 近 15 期万/千/百/十 高低概率走势图（可直接点左侧位名切换用高/用低/混） -->
-        <section v-if="highLowReview" class="card matrix-card">
+        <!-- 近 15 期万/千/百/十 高低概率走势图（仅独立模式显示，嵌入式已在选号页展示避免重复） -->
+        <section v-if="!props.embedded && highLowReview" class="card matrix-card">
           <HighLowTrendMatrix />
         </section>
 
@@ -585,7 +587,7 @@ function pct(r: number, sign = false) {
         <section class="card">
           <div class="sec-head">
             <h3>我的模拟记录</h3>
-            <button v-if="settledTickets.length > 0" type="button" class="chip-btn" @click="clearTickets">清空记录</button>
+            <button v-if="settledTickets.length > 0" type="button" class="chip-btn" @click="clearTickets()">清空记录</button>
           </div>
           <div v-if="settledTickets.length === 0" class="empty-box">
             还没有记录。在「选号预测」页点「记入模拟单」，开奖后这里会自动按各档赔率结算盈亏。
@@ -629,6 +631,14 @@ function pct(r: number, sign = false) {
 </template>
 
 <style scoped>
+.embedded-wrap {
+  width: 100%;
+}
+.embedded-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
 .page-scroll {
   height: 100%;
   overflow-y: auto;

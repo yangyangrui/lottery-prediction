@@ -6,6 +6,7 @@ import PlaySetup from '@/components/PlaySetup.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { TIER_NAMES, type Tier } from '@/utils/fourDigitEngine'
 
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const { loading, errorText, evalWeeks, maxAvailableWeeks, backtestRows, setEvalWeeks, refresh } = useLotteryData()
 
 function fmtCode(line: { tier: number; code4: string; code5: string; mult?: number }) {
@@ -68,9 +69,9 @@ function toggleExpand(period: string) {
 </script>
 
 <template>
-  <div class="page-scroll">
-    <div class="page-inner">
-      <section class="card">
+  <div :class="props.embedded ? 'embedded-wrap' : 'page-scroll'">
+    <div :class="props.embedded ? 'embedded-inner' : 'page-inner'">
+      <section v-if="!props.embedded" class="card">
         <div class="top-head">
           <div>
             <h2>往期逐期命中对照（混合打法 vs 纯随机）</h2>
@@ -101,7 +102,7 @@ function toggleExpand(period: string) {
         </div>
       </section>
 
-      <div v-if="errorText" class="error-bar">
+      <div v-if="!props.embedded && errorText" class="error-bar">
         <span>{{ errorText }}</span>
         <button type="button" class="chip-btn" @click="refresh">重试</button>
       </div>
@@ -222,6 +223,14 @@ function toggleExpand(period: string) {
 </template>
 
 <style scoped>
+.embedded-wrap {
+  width: 100%;
+}
+.embedded-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
 .page-scroll {
   height: 100%;
   overflow-y: auto;

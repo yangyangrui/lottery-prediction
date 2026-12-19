@@ -1178,6 +1178,171 @@ export function buildHighLowReview(
 export const MAX_SEED = 500
 export const DEFAULT_FIXED_DAILY_SEED = 8
 
+export interface DailyLedgerRow {
+  period: string
+  day: string
+  actual5: readonly [number, number, number, number, number]
+  actual5Str: string
+  posZones: PosZonePrefs
+  zoneSummary: string
+  runsReason: string
+  seed: number
+  luckPct: number
+  codesPerPos: number
+  hexagramSummary: string
+  lines: PositionedBetLine[]
+  matchedLines: PositionedBetLine[]
+  cost: number
+  prize: number
+  profit: number
+  cumProfit: number
+  hitsByTier: Record<Tier, number>
+}
+
+export interface DailyLedgerReport {
+  sampleDraws: number
+  startPeriod: string
+  endPeriod: string
+  seedMode: 'fixed' | 'rotating'
+  costPerDraw: number
+  totalCost: number
+  totalPrize: number
+  netProfit: number
+  roi: number
+  winDraws: number
+  winRatePct: number
+  hitsByTier: Record<Tier, number>
+  /** 从最新到最旧排列，方便列表展示 */
+  rowsNewestFirst: DailyLedgerRow[]
+  /** 按时间从旧到新排列，用于绘累计收益曲线 */
+  curve: Array<{ period: string; cum: number }>
+}
+
+/**
+ * 严格因果回放「每日推荐模拟单」：逐期按当期开奖前的算法给出每日推荐 20 注并核对真实开奖
+ */
+export function buildDailyLedger(
+  chronological: PlwRecord[],
+  detailsByT: Map<number, PositionDetail[]>,
+  opts: {
+    lookback?: number
+    seedMode?: 'fixed' | 'rotating'
+    unitPrice?: number
+    odds?: Record<Tier, number>
+    fixedSeed?: number
+  } = {},
+): DailyLedgerReport | null {
+  const len = chronological.length
+  if (len < 35) return null
+  const lookback = Math.max(7, Math.min(200, opts.lookback ?? 60))
+  const seedMode = opts.seedMode ?? 'fixed'
+  const unitPrice = opts.unitPrice ?? 1
+  const odds = opts.odds ?? { 2: 95, 3: 950, 4: 9500, 5: 50000 }
+  const fixedSeed = opts.fixedSeed ?? DEFAULT_FIXED_DAILY_SEED
+
+  const start = Math.max(25, len - lookback)
+  const baseTiers: Record<Tier, TierBudget> = {
+    2: { enabled: true, count: 8, mult: 1 },
+    3: { enabled: true, count: 10, mult: 2 },
+    4: { enabled: true, count: 2, mult: 1 },
+    5: { enabled: false, count: 0, mult: 1 },
+  }
+
+  const rows: DailyLedgerRow[] = []
+  const curve: Array<{ period: string; cum: number }> = []
+  const totalHitsByTier: Record<Tier, number> = { 2: 0, 3: 0, 4: 0, 5: 0 }
+  let totalCost = 0
+  let totalPrize = 0
+  let cum = 0
+  let winDraws = 0
+
+  for (let t = start; t < len; t += 1) {
+    const det = detailsByT.get(t)
+    if (!det) continue
+    const rec = chronological[t]
+    const prevRec = t > 0 ? chronological[t - 1] : null
+    const hl = computeCausalHighLowStats(chronological, detailsByT, t, 60)
+    const drawSeed =
+      seedMode === 'fixed' ? fixedSeed : (hashStr(`daily-rec|${rec.period}|0|rotating`) % MAX_SEED) + 1
+
+    const cfg: MixedSettings = {
+      tiers: baseTiers,
+      codesPerPos: 4,
+      highLowMode: 'balanced_hl',
+      posZones: hl.recommendedPosZones,
+      allowedHighCounts: [1, 2, 3],
+      luck: 0.2,
+      seed: drawSeed,
+      factors: { ...DEFAULT_FACTORS },
+    }
+
+    const pred = buildMixedPrediction(det, cfg, rec.period, hl)
+    const cost = Number(pred.lines.reduce((s, l) => s + (l.mult || 1) * unitPrice, 0).toFixed(2))
+    const matchedLines = pred.lines.filter((l) => isLineHit(l, rec.digits))
+    const hitsByTier: Record<Tier, number> = { 2: 0, 3: 0, 4: 0, 5: 0 }
+    let prize = 0
+    for (const l of matchedLines) {
+      prize += odds[l.tier] * unitPrice * (l.mult || 1)
+      hitsByTier[l.tier] += 1
+      totalHitsByTier[l.tier] += 1
+    }
+    prize = Number(prize.toFixed(2))
+    const profit = Number((prize - cost).toFixed(2))
+    cum = Number((cum + profit).toFixed(2))
+    totalCost = Number((totalCost + cost).toFixed(2))
+    totalPrize = Number((totalPrize + prize).toFixed(2))
+    if (prize > 0) winDraws += 1
+
+    const zoneSummary = FOUR_POSITIONS.map((p, idx) => {
+      const z = hl.recommendedPosZones[idx]
+      return `${p}${z === 'high' ? '高' : z === 'low' ? '低' : '混'}`
+    }).join('·')
+
+    const hex = prevRec ? computeMeihuaHexagram(prevRec, rec.period) : null
+
+    rows.push({
+      period: rec.period,
+      day: rec.day,
+      actual5: rec.digits,
+      actual5Str: rec.digits.join(''),
+      posZones: hl.recommendedPosZones,
+      zoneSummary,
+      runsReason: hl.runsReason,
+      seed: drawSeed,
+      luckPct: 20,
+      codesPerPos: 4,
+      hexagramSummary: hex ? `${hex.upperLabel}/${hex.lowerLabel} 动${hex.movingLine}爻 · ${hex.relationLabel}` : '',
+      lines: pred.lines,
+      matchedLines,
+      cost,
+      prize,
+      profit,
+      cumProfit: cum,
+      hitsByTier,
+    })
+    curve.push({ period: rec.period, cum })
+  }
+
+  if (rows.length === 0) return null
+  const netProfit = Number((totalPrize - totalCost).toFixed(2))
+  return {
+    sampleDraws: rows.length,
+    startPeriod: rows[0].period,
+    endPeriod: rows[rows.length - 1].period,
+    seedMode,
+    costPerDraw: rows[0].cost,
+    totalCost,
+    totalPrize,
+    netProfit,
+    roi: totalCost > 0 ? netProfit / totalCost : 0,
+    winDraws,
+    winRatePct: Number(((winDraws / rows.length) * 100).toFixed(1)),
+    hitsByTier: totalHitsByTier,
+    rowsNewestFirst: [...rows].reverse(),
+    curve,
+  }
+}
+
 export interface Blind100Benchmark {
   sampleDraws: number
   startPeriod: string

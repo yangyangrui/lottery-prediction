@@ -1,40 +1,42 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
-import AnalyticsView from '@/components/AnalyticsView.vue'
-import DrawPage from '@/components/DrawPage.vue'
-import ForecastView from '@/components/ForecastView.vue'
-import HistoryBacktestView from '@/components/HistoryBacktestView.vue'
-import SimulatorView from '@/components/SimulatorView.vue'
+import DailyLedgerView from '@/components/DailyLedgerView.vue'
+import DashboardView from '@/components/DashboardView.vue'
+import DataHubView from '@/components/DataHubView.vue'
+import MultiSimLedgerView from '@/components/MultiSimLedgerView.vue'
+import StrategyLabView from '@/components/StrategyLabView.vue'
+import { useLotteryData } from '@/composables/useLotteryData'
+import { useSimLedger } from '@/composables/useSimLedger'
 
-type BoardTab = 'forecast' | 'sim' | 'history' | 'analytics' | 'draw'
+type BoardTab = 'dashboard' | 'daily' | 'multi' | 'lab' | 'data'
 
-const TAB_STORAGE_KEY = 'plw_active_tab_v1'
+const TAB_STORAGE_KEY = 'plw_active_tab_v2'
 function loadInitialTab(): BoardTab {
   try {
     const saved = localStorage.getItem(TAB_STORAGE_KEY)
-    if (saved === 'forecast' || saved === 'sim' || saved === 'history' || saved === 'analytics' || saved === 'draw') {
+    if (saved === 'dashboard' || saved === 'daily' || saved === 'multi' || saved === 'lab' || saved === 'data') {
       return saved
     }
   } catch {
     // ignore
   }
-  return 'sim'
+  return 'dashboard'
 }
 
 const tab = ref<BoardTab>(loadInitialTab())
-const drawOpened = ref(tab.value === 'draw')
+const { records, latestRecord, loading, refresh } = useLotteryData()
+const { summary: simSummary } = useSimLedger(() => records.value)
 
-const TABS: Array<{ id: BoardTab; label: string }> = [
-  { id: 'forecast', label: '选号预测' },
-  { id: 'sim', label: '7天盈亏' },
-  { id: 'history', label: '往期命中' },
-  { id: 'analytics', label: '数据分析' },
-  { id: 'draw', label: '开奖记录' },
+const NAV_ITEMS: Array<{ id: BoardTab; icon: string; label: string; desc: string }> = [
+  { id: 'dashboard', icon: '◈', label: '总览仪表盘', desc: '核心指标与今日推荐' },
+  { id: 'daily', icon: '◷', label: '每日推荐账本', desc: '往期每日推荐全回放' },
+  { id: 'multi', icon: '❖', label: '多人模拟单', desc: '多账户记单与排行' },
+  { id: 'lab', icon: '⚙', label: '策略实验室', desc: '统一调参与7天回测' },
+  { id: 'data', icon: '▤', label: '数据与开奖', desc: '冷热统计与历史档案' },
 ]
 
 function openTab(next: BoardTab) {
-  if (next === 'draw') drawOpened.value = true
   tab.value = next
   try {
     localStorage.setItem(TAB_STORAGE_KEY, next)
@@ -45,110 +47,285 @@ function openTab(next: BoardTab) {
 </script>
 
 <template>
-  <div class="app">
-    <header class="topbar">
+  <div class="shell">
+    <!-- 桌面左侧高级玻璃导航栏 -->
+    <aside class="sidebar">
       <div class="brand">
-        <h1>排列五 · 算法模拟实验台</h1>
-        <p>算法打分 + 运气摇号 · 每期平投 7 天对照</p>
+        <div class="brand-mark">P5</div>
+        <div>
+          <h1>排列五量化台</h1>
+          <p>QUANT SIM LAB</p>
+        </div>
       </div>
 
-      <nav class="desktop-nav" aria-label="主导航">
+      <nav class="side-nav" aria-label="主导航">
         <button
-          v-for="item in TABS"
+          v-for="item in NAV_ITEMS"
           :key="item.id"
           type="button"
-          class="nav-btn"
+          class="side-btn"
           :class="{ 'is-on': tab === item.id }"
           @click="openTab(item.id)"
         >
-          {{ item.label }}
+          <span class="side-ic">{{ item.icon }}</span>
+          <div class="side-txt">
+            <b>{{ item.label }}</b>
+            <small>{{ item.desc }}</small>
+          </div>
+          <span v-if="item.id === 'multi' && simSummary.total > 0" class="nav-badge mono">
+            {{ simSummary.total }}
+          </span>
         </button>
       </nav>
-    </header>
 
-    <main class="stage">
-      <ForecastView v-show="tab === 'forecast'" @go-sim="openTab('sim')" />
-      <SimulatorView v-show="tab === 'sim'" />
-      <HistoryBacktestView v-show="tab === 'history'" />
-      <AnalyticsView v-show="tab === 'analytics'" />
-      <DrawPage v-if="drawOpened" v-show="tab === 'draw'" />
-    </main>
+      <div class="side-foot">
+        <div class="live-status">
+          <span class="live-dot" />
+          <span class="mono">最新 {{ latestRecord?.period ?? '—' }} 期</span>
+        </div>
+        <button type="button" class="sync-btn" :disabled="loading" @click="refresh">
+          {{ loading ? '同步中…' : '↻ 刷新开奖数据' }}
+        </button>
+      </div>
+    </aside>
 
-    <nav class="tabbar" aria-label="底部导航">
-      <button
-        v-for="item in TABS"
-        :key="item.id"
-        type="button"
-        :class="{ 'is-on': tab === item.id }"
-        @click="openTab(item.id)"
-      >
-        {{ item.label }}
-      </button>
-    </nav>
+    <!-- 主内容区 -->
+    <div class="main-col">
+      <header class="mobile-bar">
+        <div class="m-brand">
+          <span class="brand-mark sm">P5</span>
+          <strong>排列五量化台</strong>
+        </div>
+        <button type="button" class="sync-sm" :disabled="loading" @click="refresh">
+          {{ loading ? '同步中…' : `第${latestRecord?.period ?? '—'}期 ↻` }}
+        </button>
+      </header>
+
+      <main class="stage">
+        <DashboardView v-show="tab === 'dashboard'" @navigate="openTab" />
+        <DailyLedgerView v-show="tab === 'daily'" />
+        <MultiSimLedgerView v-show="tab === 'multi'" />
+        <StrategyLabView v-show="tab === 'lab'" @go-multi="openTab('multi')" />
+        <DataHubView v-show="tab === 'data'" />
+      </main>
+
+      <nav class="tabbar" aria-label="底部导航">
+        <button
+          v-for="item in NAV_ITEMS"
+          :key="item.id"
+          type="button"
+          :class="{ 'is-on': tab === item.id }"
+          @click="openTab(item.id)"
+        >
+          <span class="tb-ic">{{ item.icon }}</span>
+          <span>{{ item.label.slice(0, 4) }}</span>
+        </button>
+      </nav>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.app {
+.shell {
   display: flex;
-  flex-direction: column;
   height: 100dvh;
   min-height: 0;
 }
 
-.topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.sidebar {
+  width: 232px;
   flex-shrink: 0;
-  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 14px;
+  border-right: 1px solid var(--border);
+  background: rgba(11, 17, 32, 0.88);
+  backdrop-filter: blur(16px);
 }
 
 .brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  padding: 4px 6px 18px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.topbar h1 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
+.brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 14px;
+  color: #0b1120;
+  background: linear-gradient(135deg, #fbbf24, #d97706);
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.35);
 }
 
-.topbar p {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.desktop-nav {
-  display: flex;
-  gap: 6px;
-}
-
-.nav-btn {
-  padding: 6px 13px;
+.brand-mark.sm {
+  width: 26px;
+  height: 26px;
+  font-size: 11px;
   border-radius: 6px;
-  font-size: 13px;
-  color: var(--text-secondary);
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.brand p {
+  margin: 2px 0 0;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+}
+
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 16px;
+  flex: 1;
+}
+
+.side-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 10px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
+  color: var(--text-secondary);
 }
 
-.nav-btn:hover {
-  color: var(--text);
+.side-btn:hover {
   background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
 }
 
-.nav-btn.is-on {
+.side-btn.is-on {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.05));
+  border-color: rgba(245, 158, 11, 0.36);
+  color: var(--text);
+}
+
+.side-ic {
+  font-size: 16px;
+  width: 22px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.side-btn.is-on .side-ic {
   color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.side-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-right: auto;
+}
+
+.side-txt b {
+  font-size: 13px;
   font-weight: 600;
+}
+
+.side-txt small {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.nav-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--info);
+}
+
+.side-foot {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.live-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 0 4px;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 8px var(--success);
+}
+
+.sync-btn {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+}
+
+.sync-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.main-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(8px + env(safe-area-inset-top)) 14px 8px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(11, 17, 32, 0.92);
+}
+
+.m-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.sync-sm {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  color: var(--accent);
 }
 
 .stage {
@@ -165,24 +342,40 @@ function openTab(next: BoardTab) {
   grid-template-columns: repeat(5, 1fr);
   flex-shrink: 0;
   border-top: 1px solid var(--border);
-  background: var(--surface);
+  background: rgba(11, 17, 32, 0.96);
   padding-bottom: env(safe-area-inset-bottom);
 }
 
 .tabbar button {
-  min-height: 48px;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .tabbar button.is-on {
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 700;
 }
 
-@media (max-width: 760px) {
-  .desktop-nav {
+.tb-ic {
+  font-size: 15px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+@media (max-width: 860px) {
+  .sidebar {
     display: none;
+  }
+  .mobile-bar {
+    display: flex;
   }
   .tabbar {
     display: grid;

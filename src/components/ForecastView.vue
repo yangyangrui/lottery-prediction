@@ -8,6 +8,7 @@ import { useLotteryData } from '@/composables/useLotteryData'
 import { useSimLedger } from '@/composables/useSimLedger'
 import { ALL_TIERS, FIVE_POSITIONS, TIER_NAMES, type Tier } from '@/utils/fourDigitEngine'
 
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const emit = defineEmits<{ (e: 'go-sim'): void }>()
 
 const {
@@ -112,9 +113,9 @@ function money(v: number, sign = false) {
 </script>
 
 <template>
-  <div class="page-scroll">
-    <div class="page-inner">
-      <section class="card top-strip">
+  <div :class="props.embedded ? 'embedded-wrap' : 'page-scroll'">
+    <div :class="props.embedded ? 'embedded-inner' : 'page-inner'">
+      <section v-if="!props.embedded" class="card top-strip">
         <div>
           <div class="muted small">上期开奖（第 {{ latestRecord?.period ?? '—' }} 期）</div>
           <div v-if="latestRecord" class="open-balls">
@@ -128,14 +129,14 @@ function money(v: number, sign = false) {
         </button>
       </section>
 
-      <div v-if="errorText" class="error-bar">
+      <div v-if="!props.embedded && errorText" class="error-bar">
         <span>{{ errorText }}</span>
         <button type="button" class="chip-btn" @click="refresh">重试</button>
       </div>
 
-      <DailyRecommendCard />
+      <DailyRecommendCard v-if="!props.embedded" />
 
-      <section class="card">
+      <section v-if="!props.embedded" class="card">
         <details class="adv-fold">
           <summary class="adv-sum">
             ⚙ 高级设置（种子 / 运气 / 高低 / 注数）— 不想折腾就不用打开，直接用上方「每日推荐」
@@ -364,6 +365,14 @@ function money(v: number, sign = false) {
 </template>
 
 <style scoped>
+.embedded-wrap {
+  width: 100%;
+}
+.embedded-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
 .page-scroll {
   height: 100%;
   overflow-y: auto;

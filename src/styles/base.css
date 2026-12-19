@@ -1,20 +1,29 @@
 :root {
-  --bg: #0d1117;
-  --surface: #161b22;
-  --surface-raised: #1c2128;
-  --inset: #21262d;
-  --border: #30363d;
-  --border-subtle: #21262d;
-  --text: #e6edf3;
-  --text-secondary: #8b949e;
-  --text-muted: #6e7681;
-  --text-faint: #556070;
-  --accent: #f0a500;
-  --success: #3fb950;
-  --danger: #f85149;
-  --info: #58a6ff;
-  --font-sans: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Consolas, 'PingFang SC', monospace;
+  --bg: #070b14;
+  --bg-elevated: #0b1120;
+  --surface: #111827;
+  --surface-raised: #172033;
+  --surface-glass: rgba(17, 24, 39, 0.78);
+  --inset: #1e293b;
+  --border: rgba(148, 163, 184, 0.16);
+  --border-subtle: rgba(148, 163, 184, 0.09);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --text: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --text-faint: #475569;
+  --accent: #f59e0b;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --success: #10b981;
+  --danger: #ef4444;
+  --info: #38bdf8;
+  --purple: #a78bfa;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, 'PingFang SC', monospace;
   color-scheme: dark;
 }
 
@@ -32,10 +41,29 @@ body {
   margin: 0;
   overflow: hidden;
   font-family: var(--font-sans);
-  background: var(--bg);
+  background:
+    radial-gradient(ellipse 80% 50% at 15% -10%, rgba(56, 189, 248, 0.08), transparent 60%),
+    radial-gradient(ellipse 70% 45% at 88% -5%, rgba(245, 158, 11, 0.07), transparent 55%),
+    var(--bg);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Crisp thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.38);
 }
 
 button {
@@ -45,9 +73,16 @@ button {
   border: none;
   padding: 0;
   cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
 }
 
-input {
+button:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+input,
+select,
+textarea {
   font: inherit;
   user-select: text;
 }
@@ -65,9 +100,10 @@ input {
 
 .section-title {
   font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
   letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -80,11 +116,12 @@ input {
 
 .field-input {
   font-family: var(--font-mono);
-  background: var(--bg);
+  background: rgba(7, 11, 20, 0.75);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--text);
   outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .field-input::placeholder {
@@ -93,28 +130,36 @@ input {
 
 .field-input:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.16);
 }
 
 .chip-btn {
-  min-height: 36px;
+  min-height: 32px;
   font-family: var(--font-mono);
   font-size: 12px;
-  padding: 6px 12px;
-  border-radius: 4px;
+  padding: 5px 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: rgba(255, 255, 255, 0.03);
   color: var(--text-secondary);
 }
 
+.chip-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
 .chip-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.38;
   cursor: not-allowed;
 }
 
 .chip-btn.is-on {
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  border-color: var(--accent);
+  background: var(--accent-soft);
+  border-color: rgba(245, 158, 11, 0.55);
   color: var(--accent);
+  font-weight: 600;
 }
 
 .sheet-scroll,
