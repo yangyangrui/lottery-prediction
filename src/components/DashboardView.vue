@@ -7,7 +7,7 @@ import { useSimLedger } from '@/composables/useSimLedger'
 import { ALL_TIERS, DAILY_PROFILES, FIVE_POSITIONS, TIER_NAMES, type PosZonePref } from '@/utils/fourDigitEngine'
 
 const emit = defineEmits<{
-  (e: 'navigate', tab: 'analysis' | 'algo' | 'sim' | 'draw'): void
+  (e: 'navigate', tab: 'fastpick' | 'draw' | 'algo' | 'sim'): void
 }>()
 
 const {
@@ -22,7 +22,6 @@ const {
   dailyProfileId,
   setDailyProfile,
   dailyLedger,
-  applyDailyRecommendation,
   refresh,
 } = useLotteryData()
 
@@ -119,11 +118,6 @@ function recordDailyToPlayer() {
     odds: odds.value,
   })
   flash(`已为【${pObj?.name ?? '我'}】记入第 ${rec.targetPeriod} 期推荐单`)
-}
-
-function applyToLab() {
-  applyDailyRecommendation()
-  emit('navigate', 'algo')
 }
 </script>
 
@@ -250,7 +244,7 @@ function applyToLab() {
             </div>
             <div class="sec-btns">
               <button type="button" class="ghost-btn" @click="copyDaily">复制{{ dailyRecommendation.prediction.totalCombos }}注</button>
-              <button type="button" class="ghost-btn" @click="applyToLab">去算法调整 →</button>
+              <button type="button" class="ghost-btn" @click="emit('navigate', 'fastpick')">⚡ 快选打码器 →</button>
             </div>
           </div>
           <div v-if="toast" class="toast-msg">{{ toast }}</div>
@@ -336,21 +330,21 @@ function applyToLab() {
         <div class="panel">
           <div class="panel-eyebrow">QUICK MODULES · 功能模块直达</div>
           <div class="quick-grid">
-            <button type="button" class="q-card" @click="emit('navigate', 'analysis')">
-              <b>◈ 概率分析</b>
-              <small>排除法混合队列、近15期高低走势、历史冷热统计</small>
-            </button>
-            <button type="button" class="q-card" @click="emit('navigate', 'algo')">
-              <b>⚙ 算法调整</b>
-              <small>统一参数控制台、7天自然周盈亏、逐期命中核对</small>
-            </button>
-            <button type="button" class="q-card" @click="emit('navigate', 'sim')">
-              <b>❖ 模拟单</b>
-              <small>多人排行记单、手动补录、每日推荐历史账本</small>
+            <button type="button" class="q-card" @click="emit('navigate', 'fastpick')">
+              <b>⚡ 快选打码</b>
+              <small>铁卒定胆、配数全转、上奖包码、合分/双重/兄弟/对数过滤</small>
             </button>
             <button type="button" class="q-card" @click="emit('navigate', 'draw')">
-              <b>▤ 往期画规</b>
-              <small>官方开奖长表 + 大公鸡划线/圈号/高亮画规工具</small>
+              <b>▤ 画规奖表</b>
+              <small>大公鸡奖表（合置末列防误触）+ 自动找规推算 + 手绘规线</small>
+            </button>
+            <button type="button" class="q-card" @click="emit('navigate', 'algo')">
+              <b>◈ 概率算法</b>
+              <small>排除法2高2低/1高3低队列、参数调优、7天周盈亏与冷热走势</small>
+            </button>
+            <button type="button" class="q-card" @click="emit('navigate', 'sim')">
+              <b>❖ 模拟账本</b>
+              <small>多人排行记单、手动补录结算、每日推荐逐期历史回放</small>
             </button>
           </div>
         </div>

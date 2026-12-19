@@ -1,21 +1,27 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 
-import AnalysisHubView from '@/components/AnalysisHubView.vue'
 import DashboardView from '@/components/DashboardView.vue'
 import DrawPage from '@/components/DrawPage.vue'
+import FastPickView from '@/components/FastPickView.vue'
+import QuantAlgoHubView from '@/components/QuantAlgoHubView.vue'
 import SimHubView from '@/components/SimHubView.vue'
-import StrategyLabView from '@/components/StrategyLabView.vue'
 import { useLotteryData } from '@/composables/useLotteryData'
 import { buildLinesSummaryLabel, useSimLedger, type AddTicketInput } from '@/composables/useSimLedger'
 
-type BoardTab = 'dashboard' | 'analysis' | 'algo' | 'sim' | 'draw'
+type BoardTab = 'dashboard' | 'fastpick' | 'draw' | 'algo' | 'sim'
 
-const TAB_STORAGE_KEY = 'plw_active_tab_v3'
+const TAB_STORAGE_KEY = 'plw_active_tab_v4'
 function loadInitialTab(): BoardTab {
   try {
     const saved = localStorage.getItem(TAB_STORAGE_KEY)
-    if (saved === 'dashboard' || saved === 'analysis' || saved === 'algo' || saved === 'sim' || saved === 'draw') {
+    if (
+      saved === 'dashboard' ||
+      saved === 'fastpick' ||
+      saved === 'draw' ||
+      saved === 'algo' ||
+      saved === 'sim'
+    ) {
       return saved
     }
   } catch {
@@ -26,6 +32,7 @@ function loadInitialTab(): BoardTab {
 
 const tab = ref<BoardTab>(loadInitialTab())
 const drawOpened = ref(tab.value === 'draw')
+const fastPickRef = ref<InstanceType<typeof FastPickView> | null>(null)
 const {
   records,
   latestRecord,
@@ -106,11 +113,11 @@ watch(
 )
 
 const NAV_ITEMS: Array<{ id: BoardTab; icon: string; label: string; desc: string }> = [
-  { id: 'dashboard', icon: '◫', label: '总览推荐', desc: '核心指标与今日单' },
-  { id: 'analysis', icon: '◈', label: '概率分析', desc: '排除队列与冷热走势' },
-  { id: 'algo', icon: '⚙', label: '算法调整', desc: '参数调优与7天回测' },
-  { id: 'sim', icon: '❖', label: '模拟单', desc: '多人排行与推荐账本' },
-  { id: 'draw', icon: '▤', label: '往期画规', desc: '开奖档案与划线画规' },
+  { id: 'dashboard', icon: '◫', label: '总览看板', desc: '今日推荐与核心指标' },
+  { id: 'fastpick', icon: '⚡', label: '快选打码', desc: '铁卒/全转/合分/兄弟' },
+  { id: 'draw', icon: '▤', label: '画规奖表', desc: '大公鸡找规与划线表' },
+  { id: 'algo', icon: '◈', label: '概率算法', desc: '排除队列与7天回测' },
+  { id: 'sim', icon: '❖', label: '模拟账本', desc: '多人排行与历史账本' },
 ]
 
 function openTab(next: BoardTab) {
@@ -121,6 +128,16 @@ function openTab(next: BoardTab) {
   } catch {
     // ignore
   }
+}
+
+function onRulerSendToFastPick(payload: {
+  tier: 3
+  mode: 'pool_box'
+  poolDigits: string
+  tiezuDigits: string
+}) {
+  openTab('fastpick')
+  fastPickRef.value?.applyExternalPick(payload)
 }
 </script>
 
@@ -181,10 +198,10 @@ function openTab(next: BoardTab) {
 
       <main class="stage">
         <DashboardView v-show="tab === 'dashboard'" @navigate="openTab" />
-        <AnalysisHubView v-show="tab === 'analysis'" />
-        <StrategyLabView v-show="tab === 'algo'" @go-multi="openTab('sim')" />
+        <FastPickView ref="fastPickRef" v-show="tab === 'fastpick'" />
+        <DrawPage v-if="drawOpened" v-show="tab === 'draw'" @send-to-fastpick="onRulerSendToFastPick" />
+        <QuantAlgoHubView v-show="tab === 'algo'" @go-sim="openTab('sim')" />
         <SimHubView v-show="tab === 'sim'" />
-        <DrawPage v-if="drawOpened" v-show="tab === 'draw'" />
       </main>
 
       <nav class="tabbar" aria-label="底部导航">
